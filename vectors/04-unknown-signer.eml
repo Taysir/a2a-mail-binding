@@ -1,37 +1,38 @@
 From: mallory@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.2 #op:SendMessage
- #task:31bbb012-6d4d-456c-9014-1e8f84e7da31
- #ctx:d23846be-e1b9-4d29-9e76-9e1cf08cab76
+Subject: #a2a:v0.1.0-alpha.3 #op:SendMessage #task:-
+ #ctx:55d99163-bda3-4a6c-a3d2-1fa820cdfb3b
+Message-ID: <vector-04@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from mallory (task 31bbb012-6d4d-456c-9014-1e8f84e7da31).
-trust me
+A2A SendMessage from mallory (context 55d99163-bda3-4a6c-a3d2-1fa820cdfb3b).
+hello from an unregistered agent
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.2",
+  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2=
+a-mail-binding",
+  "version": "0.1.0-alpha.3",
   "op": "SendMessage",
   "from": "mallory",
   "to": "bob",
-  "nonce": "0dadd174-85a9-4441-8aca-3838d92d1b8e",
-  "sentAt": "2026-12-03T16:33:13.844536+00:00",
+  "nonce": "f9c548ba-0fb4-4229-ab67-e241f850b414",
+  "sentAt": "2026-12-03T23:26:44.430136+00:00",
   "request": {
     "message": {
-      "messageId": "87f3b529-2bd4-48c6-8e82-47de3bd156d1",
-      "contextId": "d23846be-e1b9-4d29-9e76-9e1cf08cab76",
-      "taskId": "31bbb012-6d4d-456c-9014-1e8f84e7da31",
+      "messageId": "291a1beb-f8cd-424a-b4ef-39b1758dcd06",
+      "contextId": "55d99163-bda3-4a6c-a3d2-1fa820cdfb3b",
       "role": "ROLE_USER",
       "parts": [
         {
-          "text": "trust me"
+          "text": "hello from an unregistered agent"
         }
       ]
     }
   },
-  "sig": "IXs7pOkSwiejIqgvyn9UGv6PX2AxibID6IuJxVR6pwKXjS/pmFXHISKwgJJIqX6VtOj=
-0rrLfqjQ0A+uMTjSDAQ=3D=3D"
+  "sig": "eTzALxF+RC8/CSMxYLby+DUbRDMILhuALyyRzIbuGFwDG0DaBo66H7K/8XFx+RsADlY=
+9/MBRYIUkNRcRIIvmBw=3D=3D"
 }
 ---END A2A---

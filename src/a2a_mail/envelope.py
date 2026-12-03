@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.2 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.3 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 Body:
     <human-readable summary, free text>
 
@@ -11,23 +11,31 @@ Body:
 The human-readable part is deliberate: the owner can read the mail and see
 what the task is, while the machine part stays canonical A2A JSON. (For
 sealed mail the summary carries no payload text at all — see binding.py.)
+
+The block lives in the mail's text/plain part. A multipart mail is
+reduced to its first non-attachment text/plain part (see
+extract_text_body); attachments are never processed.
 """
 import json
 import re
 
+PROFILE_VERSION = "0.1.0-alpha.3"
+BINDING_URI = "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding"
+SUBJECT_TAG = f"v{PROFILE_VERSION}"
 BLOCK_BEGIN = "---A2A-JSON---"
 BLOCK_END = "---END A2A---"
+MAX_BLOCK_BYTES = 256 * 1024  # the JSON block must fit in 256 KiB
 _TAG = re.compile(r"#(a2a|op|task|ctx):([^\s]+)")
 
 
 def build_subject(op: str, task_id: str = "", context_id: str = "") -> str:
-    return f"#a2a:v0.1.0-alpha.2 #op:{op} #task:{task_id or '-'} #ctx:{context_id or '-'}"
+    return f"#a2a:{SUBJECT_TAG} #op:{op} #task:{task_id or '-'} #ctx:{context_id or '-'}"
 
 
 def parse_subject(subject: str) -> dict:
     tags = dict(_TAG.findall(subject or ""))
-    if tags.get("a2a") != "v0.1.0-alpha.2":
-        raise ValueError("not an a2a-mail 0.1.0-alpha.2 subject")
+    if tags.get("a2a") != SUBJECT_TAG:
+        raise ValueError(f"not an a2a-mail/{PROFILE_VERSION} subject")
     return {"op": tags.get("op", ""), "task": tags.get("task", "-"), "ctx": tags.get("ctx", "-")}
 
 
@@ -35,11 +43,36 @@ def build_body(summary: str, block: dict) -> str:
     return f"{summary.rstrip()}\n\n{BLOCK_BEGIN}\n{json.dumps(block, ensure_ascii=False, indent=2)}\n{BLOCK_END}\n"
 
 
+def _strict_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON object key: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _reject_constant(name):
+    raise ValueError(f"invalid JSON constant: {name}")
+
+
+def parse_json_strict(text: str):
+    """Parse JSON for a binding block, rejecting syntax that JSON
+    permits by default in Python but this profile does not accept:
+    duplicate object keys and the non-JSON constants NaN/Infinity."""
+    return json.loads(
+        text,
+        object_pairs_hook=_strict_object,
+        parse_constant=_reject_constant,
+    )
+
+
 def parse_body(body: str) -> dict:
     """Extract the JSON block. Robust against the delimiter strings
     appearing inside the summary or inside JSON string values: the block
     ends at the LAST end marker, and each begin marker is tried in order
-    until one yields valid JSON up to that end marker."""
+    until one yields valid JSON up to that end marker. A block larger
+    than MAX_BLOCK_BYTES is rejected."""
     if not body:
         raise ValueError("no A2A block in body")
     end = body.rfind(BLOCK_END)
@@ -51,11 +84,49 @@ def parse_body(body: str) -> dict:
         if start == -1 or start >= end:
             break
         chunk = body[start + len(BLOCK_BEGIN):end].strip()
+        if len(chunk.encode("utf-8")) > MAX_BLOCK_BYTES:
+            raise ValueError("A2A block exceeds the 256 KiB size limit")
         try:
-            return json.loads(chunk)
+            return parse_json_strict(chunk)
         except json.JSONDecodeError:
             pos = start + len(BLOCK_BEGIN)
     raise ValueError("A2A block is not valid JSON")
+
+
+def _decode_text_part(part) -> str:
+    """Decode one text part. get_payload(decode=True) reverses the
+    Content-Transfer-Encoding (base64 / quoted-printable / 7bit / 8bit);
+    the bytes are then decoded with the declared charset, defaulting
+    to UTF-8 when the part declares none (this profile's base charset)."""
+    payload = part.get_payload(decode=True)
+    if payload is not None:
+        charset = part.get_content_charset() or "utf-8"
+        return payload.decode(charset)
+    content = part.get_content()
+    if not isinstance(content, str):
+        raise ValueError("text/plain part did not decode to text")
+    return content
+
+
+def extract_text_body(message) -> str:
+    """Reduce a parsed email.message (policy.default) to the text the
+    binding processes: for a multipart mail, the first text/plain part
+    that is not an attachment; for a single-part mail, its text/plain
+    content. Content-Transfer-Encoding is reversed and the declared
+    charset is honoured (UTF-8 when undeclared). Attachments are
+    ignored, never processed. Raises ValueError when the mail has no
+    usable text/plain part."""
+    if message.is_multipart():
+        for part in message.walk():
+            if part.get_content_type() != "text/plain":
+                continue
+            if part.get_content_disposition() == "attachment":
+                continue
+            return _decode_text_part(part)
+        raise ValueError("multipart mail has no text/plain part")
+    if message.get_content_type() != "text/plain":
+        raise ValueError(f"unsupported content type: {message.get_content_type()}")
+    return _decode_text_part(message)
 
 
 def threading_headers(in_reply_to: str = None, references=None) -> dict:

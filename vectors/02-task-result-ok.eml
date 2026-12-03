@@ -1,33 +1,36 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.2 #op:TaskResult
- #task:1826a115-1bb4-43f2-8c77-b085838758c4
- #ctx:c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3
+Subject: #a2a:v0.1.0-alpha.3 #op:TaskResult
+ #task:6ea381a5-7397-487b-b1f0-4acc475536ed
+ #ctx:2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f
+Message-ID: <vector-02@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A TaskResult from bob: task 1826a115-1bb4-43f2-8c77-b085838758c4 state TASK=
+A2A TaskResult from bob: task 6ea381a5-7397-487b-b1f0-4acc475536ed state TASK=
 _STATE_COMPLETED.
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.2",
+  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2=
+a-mail-binding",
+  "version": "0.1.0-alpha.3",
   "op": "TaskResult",
   "from": "bob",
   "to": "alice",
-  "nonce": "ecb9e303-0c58-4643-a263-12e74e5cdc95",
-  "sentAt": "2026-12-03T16:33:13.841537+00:00",
+  "nonce": "6e6dc79b-4abe-45fe-b614-1ee3065724f3",
+  "sentAt": "2026-12-03T23:26:44.426894+00:00",
   "task": {
-    "id": "1826a115-1bb4-43f2-8c77-b085838758c4",
-    "contextId": "c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3",
+    "id": "6ea381a5-7397-487b-b1f0-4acc475536ed",
+    "contextId": "2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-03T16:33:13.837693Z"
+      "timestamp": "2026-12-03T23:26:44.423799Z"
     },
     "artifacts": [
       {
-        "artifactId": "dc80919f-bb9f-4007-8289-d07de3741459",
+        "artifactId": "6c9687d3-975b-41c7-aea3-e3c9082a0a39",
         "name": "result",
         "parts": [
           {
@@ -38,9 +41,9 @@ _STATE_COMPLETED.
     ],
     "history": [
       {
-        "messageId": "3e9ada2c-81b0-4caa-89d3-01c78bb292d5",
-        "contextId": "c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3",
-        "taskId": "1826a115-1bb4-43f2-8c77-b085838758c4",
+        "messageId": "74d28331-59a9-4ada-a89a-3ccabb227ece",
+        "contextId": "2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f",
+        "taskId": "6ea381a5-7397-487b-b1f0-4acc475536ed",
         "role": "ROLE_USER",
         "parts": [
           {
@@ -50,7 +53,7 @@ _STATE_COMPLETED.
       }
     ]
   },
-  "sig": "hFiR8uCO17IkUeOIgfD1SafGegELJlUZPHlA4ZLlnPt50S0GRFsKuZiBHmyLiXr1n+V=
-PzdBU6wk8Qocosl2vBA=3D=3D"
+  "sig": "uNs6H7Ic4WweCVV+yB76r6f8tCUB1d0RUwT6CKXcwQGKCLc06qWe/e4THzXAV503RF1=
+XpdMwuMUUgEmn8cy7BA=3D=3D"
 }
 ---END A2A---

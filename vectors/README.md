@@ -1,8 +1,13 @@
-# 0.1.0-alpha.1 test vectors
+# a2a-mail binding 0.1.0-alpha.3 test vectors
 
-Cases for the `0.1.0-alpha.1` profile (see `../SPEC.md`), produced by
-running the reference implementation. Each case is a real `.eml` input
-plus the outcome a conforming receiver MUST produce.
+Cases for the a2a-mail binding profile, version `0.1.0-alpha.3`
+(binding URI `https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding`;
+see `../SPEC.md`), produced by running the reference implementation.
+Each case is a real `.eml` input plus the outcome a conforming
+receiver MUST produce. Verification injects the receiver clock near
+each block's signed `sentAt`, so the cases do not expire with the
+profile's 30-day freshness window. Signatures are over the JCS
+(RFC 8785) canonical form of each block.
 
 ## ⚠ TEST ONLY keys
 
@@ -26,7 +31,12 @@ part of this distribution.
     error message contains the given substring.
 - `keys.json` — TEST ONLY keys. Build two agents, `alice` and `bob`,
   from these keys, register each as the other's peer, and use fresh,
-  empty ledgers.
+  empty ledgers. One piece of sender state matters: case 02 is the
+  TaskResult answering case 01, and a TaskResult is only accepted
+  against the outgoing record of the request it answers — so before
+  delivering case 02, record case 01's messageId as sent by alice to
+  bob (the reference verifier does this in
+  `seed_outgoing_from_case01`).
 - `NN-*.eml` — the inputs. Case `08-replay-of-01` re-delivers case 01's
   file, so there are 7 files for 8 cases.
 
@@ -34,13 +44,13 @@ part of this distribution.
 
 | # | Case | Expected |
 |---|------|----------|
-| 01 | Valid signed SendMessage | accept, reply TaskResult |
+| 01 | Valid signed SendMessage (no taskId; receiver assigns one) | accept, reply TaskResult |
 | 02 | Valid signed TaskResult (reply to 01) | accept, no reply |
 | 03 | Body tampered after signing | reject (signature) |
 | 04 | Signed by unregistered agent `mallory` | reject (unknown signer) |
 | 05 | A2A v0.3 dialect payload (`Part.kind`), validly signed | reject (payload parser) |
 | 06 | `Message.messageId` missing, validly signed | reject (application check) |
-| 07 | Sealed SendMessage | accept after unsealing, reply TaskResult |
+| 07 | Sealed SendMessage | accept after unsealing, reply with a sealed TaskResult |
 | 08 | Replay of case 01 | silently ignored, not executed twice |
 
 ## Checking an implementation

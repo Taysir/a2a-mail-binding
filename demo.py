@@ -4,12 +4,13 @@ only part a real deployment replaces with SMTP or the agents' own mail services.
 import os
 import sys
 import tempfile
+import uuid
 from email.message import EmailMessage
 from email import policy
 from email.parser import BytesParser
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
-from a2a_mail import MailAgent, Ledger, crypto
+from a2a_mail import MailAgent, Ledger, crypto, envelope
 
 
 def make_agent(agent_id, peer_id, tmp, handler=None):
@@ -32,18 +33,22 @@ def to_eml(frm, to, subject, body, headers=None, message_id=None):
     m["From"] = frm
     m["To"] = to
     m["Subject"] = subject
-    if message_id:
-        m["Message-ID"] = message_id
+    # The sending transport always assigns a globally unique Message-ID
+    # (SPEC Section 3.3); replies thread onto it via In-Reply-To.
+    m["Message-ID"] = message_id or f"<{uuid.uuid4()}@a2a-mail.local>"
+    m.set_content(body, charset="utf-8")  # explicit charset, per profile
     for k, v in (headers or {}).items():
+        if k.lower() == "content-type":
+            continue  # already set by set_content (text/plain; charset=utf-8)
         m[k] = v
-    m.set_content(body)
     return m.as_string()
 
 
 def from_eml(raw):
     m = BytesParser(policy=policy.default).parsebytes(raw.encode())
     mid = str(m["Message-ID"]) if m["Message-ID"] else None
-    return str(m["Subject"]), m.get_content(), mid
+    # multipart-aware extraction of the text/plain part (attachments ignored)
+    return str(m["Subject"]), envelope.extract_text_body(m), mid
 
 
 def deliver(raw_eml, agent):

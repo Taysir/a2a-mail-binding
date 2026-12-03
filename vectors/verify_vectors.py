@@ -1,20 +1,29 @@
-"""Replay the 0.1.0-alpha.1 test vectors against the reference implementation
-and check that every outcome matches manifest.json.
+"""Replay the a2a-mail binding 0.1.0-alpha.3 test vectors against the
+reference implementation and check that every outcome matches
+manifest.json.
 
 Uses ONLY the TEST ONLY keys in vectors/keys.json (published test keys
-that protect nothing). Run:  python vectors/verify_vectors.py
+that protect nothing). Each case is delivered with the receiver clock
+injected near the block's signed sentAt (receive(now=...)), so the
+vectors do not expire with the profile's 30-day freshness window.
+Case 02 is a TaskResult answering case 01: before the replay, alice's
+ledger is seeded with the outgoing record that composing case 01
+would have created, because a TaskResult is only accepted against
+such a record (SPEC Section 8.3).
+Run:  python vectors/verify_vectors.py
 Exit code 0 = all cases match."""
 import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
-from a2a_mail import MailAgent, Ledger  # noqa: E402
+from a2a_mail import MailAgent, Ledger, crypto, envelope  # noqa: E402
 
 
 def load_agents():
@@ -34,23 +43,52 @@ def load_agents():
     return agents
 
 
+def seed_outgoing_from_case01(agents):
+    """Record, in alice's ledger, the outgoing SendMessage of case 01 —
+    the state alice would be in after composing it. Case 02 (the
+    TaskResult answering it) is accepted against this record."""
+    path = os.path.join(HERE, "01-send-message-ok.eml")
+    _, body = parse_eml(path)
+    block = envelope.parse_body(body)
+    msg = block["request"]["message"]
+    agents["alice"].ledger.record_outgoing(
+        "bob", msg["messageId"], msg.get("contextId", ""))
+
+
 def parse_eml(path):
     with open(path, "rb") as f:
         m = BytesParser(policy=policy.default).parsebytes(f.read())
-    return str(m["Subject"]), m.get_content()
+    return str(m["Subject"]), envelope.extract_text_body(m)
+
+
+def case_now(body, agent):
+    """Reference time for the freshness check: one minute after the
+    block's signed sentAt (unsealing first when needed)."""
+    try:
+        block = envelope.parse_body(body)
+        if "sealed" in block:
+            block = envelope.parse_json_strict(
+                crypto.unseal(agent.box_priv, block["sealed"]).decode("utf-8"))
+        sent_at = datetime.fromisoformat(block["sentAt"].replace("Z", "+00:00"))
+        if sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        return sent_at + timedelta(minutes=1)
+    except Exception:
+        return None
 
 
 def main():
     with open(os.path.join(HERE, "manifest.json"), encoding="utf-8") as f:
         manifest = json.load(f)
     agents = load_agents()
+    seed_outgoing_from_case01(agents)
     failures = []
     for case in manifest["cases"]:
         cid, exp = case["id"], case["expected"]
         subject, body = parse_eml(os.path.join(HERE, case["file"]))
         agent = agents[case["deliver_to"]]
         try:
-            reply = agent.receive(subject, body)
+            reply = agent.receive(subject, body, now=case_now(body, agent))
             if exp["outcome"] == "reject":
                 failures.append(cid)
                 print(f"FAIL  {cid}: expected reject, got {'reply' if reply else 'accept'}")

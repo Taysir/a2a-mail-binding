@@ -1,6 +1,7 @@
 {
-  "profile": "0.1.0-alpha.1",
-  "warning": "TEST ONLY keys (see keys.json). The .eml files are inputs produced by the reference implementation; expected outcomes are what a conforming receiver must produce when the cases are delivered in the listed order to fresh agents whose peer registries contain the alice/bob test keys.",
+  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding",
+  "version": "0.1.0-alpha.3",
+  "warning": "TEST ONLY keys (see keys.json). The .eml files are inputs produced by the reference implementation; expected outcomes are what a conforming receiver must produce when the cases are delivered in the listed order to fresh agents whose peer registries contain the alice/bob test keys. Verification injects the receiver clock near each block's signed sentAt, so the cases do not expire with the 30-day freshness window. For case 02, the verifier first seeds alice's ledger with the outgoing record for case 01's message, as alice would hold after composing it (a TaskResult is only accepted against such a record).",
   "keys": "keys.json",
   "cases": [
     {
@@ -11,7 +12,7 @@
         "outcome": "reply",
         "reply_op": "TaskResult"
       },
-      "description": "Valid signed SendMessage. Receiver accepts, executes the echo handler, replies TaskResult."
+      "description": "Valid signed SendMessage carrying NO taskId. Receiver accepts, generates the task id itself (A2A server role), executes the echo handler, replies TaskResult."
     },
     {
       "id": "02-task-result-ok",
@@ -20,7 +21,7 @@
       "expected": {
         "outcome": "none"
       },
-      "description": "Valid signed TaskResult (the reply to case 01). Receiver records the task, sends no reply."
+      "description": "Valid signed TaskResult (the reply to case 01, with the receiver-generated task id). It answers the outgoing request alice recorded for case 01, so the receiver accepts and records the task, and sends no reply."
     },
     {
       "id": "03-tampered-signature",
@@ -68,9 +69,9 @@
       "deliver_to": "bob",
       "expected": {
         "outcome": "reply",
-        "reply_op": "TaskResult"
+        "reply_op": "Sealed"
       },
-      "description": "Sealed (X25519 sealed box) SendMessage. Receiver unseals, verifies the inner signature, executes, replies TaskResult in the clear."
+      "description": "Sealed (X25519 sealed box) SendMessage. Receiver unseals, verifies the inner signature, executes, and replies with a SEALED TaskResult (subject op tag 'Sealed')."
     },
     {
       "id": "08-replay-of-01",

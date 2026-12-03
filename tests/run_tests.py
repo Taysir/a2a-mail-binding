@@ -1,11 +1,13 @@
-"""Behaviour tests for 0.1.0-alpha.2. Run with the spike venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.3. Run with the venv python."""
 import os
 import sys
 import tempfile
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from a2a_mail import MailAgent, Ledger, crypto, envelope
+from a2a_mail.binding import BINDING_URI, PROFILE_VERSION
 from a2a_mail.codec import BindingError
 from demo import make_agent, wire
 
@@ -32,10 +34,16 @@ def fresh_pair(handler=None):
 def t_roundtrip():
     a, b = fresh_pair()
     s, body = a.compose_send_message("bob", "hello binding")
+    # A new task carries NO client-chosen task id (A2A: server-generated).
+    assert "#task:-" in s, s
+    assert envelope.parse_body(body)["request"]["message"].get("taskId") is None
     reply = b.receive(s, body)
     assert reply and "#op:TaskResult" in reply[0]
+    reply_task = envelope.parse_body(reply[1])["task"]
+    assert reply_task["id"]  # the receiver generated and reported an id
     assert a.receive(*reply) is None
     task = list(a.ledger.data["tasks"].values())[0]
+    assert task["id"] == reply_task["id"]
     assert task["status"]["state"] == "TASK_STATE_COMPLETED"
     assert "echo: hello binding" in task["artifacts"][0]["parts"][0]["text"]
 
@@ -66,8 +74,9 @@ def t_unknown_signer():
 def t_v03_dialect_rejected():
     a, b = fresh_pair()
     block = {
-        "binding": "0.1.0-alpha.2", "op": "SendMessage", "from": "alice", "to": "bob",
-        "nonce": "n-1", "sentAt": "2026-12-04T00:00:00+00:00",
+        "binding": BINDING_URI, "version": PROFILE_VERSION,
+        "op": "SendMessage", "from": "alice", "to": "bob",
+        "nonce": "n-1", "sentAt": datetime.now(timezone.utc).isoformat(),
         "request": {"message": {"messageId": "m1", "role": "ROLE_USER",
                                 "parts": [{"kind": "text", "text": "old dialect"}]}},
     }
@@ -85,8 +94,9 @@ def t_v03_dialect_rejected():
 def t_missing_message_id_rejected():
     a, b = fresh_pair()
     block = {
-        "binding": "0.1.0-alpha.2", "op": "SendMessage", "from": "alice", "to": "bob",
-        "nonce": "n-2", "sentAt": "2026-12-04T00:00:00+00:00",
+        "binding": BINDING_URI, "version": PROFILE_VERSION,
+        "op": "SendMessage", "from": "alice", "to": "bob",
+        "nonce": "n-2", "sentAt": datetime.now(timezone.utc).isoformat(),
         "request": {"message": {"role": "ROLE_USER", "parts": [{"text": "no id"}]}},
     }
     from a2a_mail.binding import _canonical
@@ -124,7 +134,15 @@ def t_sealed_roundtrip():
     block = envelope.parse_body(body)
     assert "sealed" in block and "request" not in block
     reply = b.receive(s, body)
-    assert reply and "#op:TaskResult" in reply[0]
+    # Review (v3) #3: the reply to a sealed request is itself sealed.
+    assert reply and "#op:Sealed" in reply[0]
+    assert "echo: secret hello" not in reply[1], "sealed reply leaked plaintext"
+    inner = envelope.parse_body(reply[1])
+    assert "sealed" in inner
+    import json as _json
+    opened = _json.loads(crypto.unseal(a.box_priv, inner["sealed"]))
+    assert opened["op"] == "TaskResult"
+    assert a.receive(*reply) is None  # alice can open and record it
 
 
 def t_get_task_unknown():
@@ -133,13 +151,15 @@ def t_get_task_unknown():
     reply = b.receive(s, body)
     assert reply and "#op:Error" in reply[0]
     assert a.receive(*reply) is None
-    assert a.last_error["code"] == -32002
+    assert a.last_error["code"] == -32001  # TaskNotFoundError (A2A 5.4); -32002 is TaskNotCancelableError
 
 
 def signed_block(a, op, to="bob", **fields):
     from a2a_mail.binding import _canonical
-    block = {"binding": "0.1.0-alpha.2", "op": op, "from": a.agent_id, "to": to,
-             "nonce": fields.pop("nonce", "n-test"), "sentAt": "2026-12-04T00:00:00+00:00"}
+    block = {"binding": BINDING_URI, "version": PROFILE_VERSION,
+             "op": op, "from": a.agent_id, "to": to,
+             "nonce": fields.pop("nonce", "n-test"),
+             "sentAt": fields.pop("sentAt", datetime.now(timezone.utc).isoformat())}
     block.update(fields)
     block["sig"] = crypto.sign(a.sign_priv, _canonical(block))
     return block
@@ -204,9 +224,12 @@ def t_malformed_inputs_raise_only_binding_error():
     s_ok, body_ok = a.compose_send_message("bob", "hello")
     cases.append(("a perfectly plain subject", body_ok))  # bad subject
     cases.append((envelope.build_subject("Sealed"),
-                  envelope.build_body("x", {"binding": "0.1.0-alpha.2", "sealed": "@@@###"})))
-    blk = {"binding": "0.1.0-alpha.2", "op": "GetTask", "from": ["alice"], "to": "bob",
-           "nonce": "n-w", "sentAt": "2026-12-04T00:00:00+00:00",
+                  envelope.build_body("x", {"binding": BINDING_URI,
+                                            "version": PROFILE_VERSION,
+                                            "sealed": "@@@###"})))
+    blk = {"binding": BINDING_URI, "version": PROFILE_VERSION,
+           "op": "GetTask", "from": ["alice"], "to": "bob",
+           "nonce": "n-w", "sentAt": datetime.now(timezone.utc).isoformat(),
            "request": {"id": "t1"}, "sig": "AAAA"}  # unhashable sender
     cases.append((envelope.build_subject("GetTask"), envelope.build_body("x", blk)))
     cases.append((envelope.build_subject("SendMessage"), "no block here at all"))
@@ -304,6 +327,435 @@ def t_nonce_retention_pruning():
     assert Ledger(path).seen("fresh:nonce")  # persisted across instances
 
 
+def t_client_chosen_task_id_rejected():
+    # v3 #2: a SendMessage naming an unknown taskId is NOT a creation;
+    # the answer is TaskNotFoundError (-32001).
+    a, b = fresh_pair()
+    block = signed_block(a, "SendMessage", nonce="n-client-task",
+                         request={"message": {"messageId": "m-ct", "role": "ROLE_USER",
+                                              "taskId": "client-chosen-id",
+                                              "parts": [{"text": "make this"}]}})
+    reply = b.receive(envelope.build_subject("SendMessage", "client-chosen-id"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32001
+    assert a.last_error["message"] == "TaskNotFoundError"
+
+
+def t_continuation_of_known_task():
+    # v3 #2: referencing a task the peer already holds for us is a
+    # legitimate continuation and executes against the same task id.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return f"step {calls['n']}"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "begin")
+    r1 = b.receive(s, body)
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    s2, body2 = a.compose_send_message("bob", "continue", task_id=task_id)
+    assert f"#task:{task_id}" in s2
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 2
+
+
+def t_message_id_idempotency():
+    # v3 #5: same (peer, messageId) with a FRESH nonce must not re-run
+    # the handler; the stored task is answered again.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "done once"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "execute once please")
+    r1 = b.receive(s, body)
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    block = envelope.parse_body(body)
+    block["nonce"] = "a-brand-new-nonce"
+    del block["sig"]
+    from a2a_mail.binding import _canonical
+    block["sig"] = crypto.sign(a.sign_priv, _canonical(block))
+    r2 = b.receive(s, envelope.build_body("dup", block))
+    assert calls["n"] == 1, f"handler ran {calls['n']} times"
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+
+
+def t_sealed_subject_mismatch_rejected():
+    # v3 #8: subject op tag must be "Sealed" IFF the block is sealed.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "plain hello")
+    ctx = envelope.parse_subject(s)["ctx"]
+    bad_subject = envelope.build_subject("Sealed", "", ctx)
+    expect_binding_error(b, bad_subject, body, "does not match")
+    s2, body2 = a.compose_send_message("bob", "secret hello", seal=True)
+    bad_subject2 = envelope.build_subject("SendMessage", "", ctx)
+    expect_binding_error(b, bad_subject2, body2, "does not match")
+
+
+def t_sent_at_freshness_window():
+    # v3 #11: sentAt is required, parseable, and inside the window
+    # (30 days past / 1 day future) relative to the injected clock.
+    a, b = fresh_pair()
+    now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    req = {"message": {"messageId": "m-fresh", "role": "ROLE_USER",
+                       "parts": [{"text": "hi"}]}}
+    old = signed_block(a, "SendMessage", nonce="n-old",
+                       sentAt="2026-10-20T00:00:00+00:00", request=req)
+    try:
+        b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", old), now=now)
+        raise AssertionError("stale mail accepted")
+    except BindingError as e:
+        assert "freshness" in str(e)
+    future = signed_block(a, "SendMessage", nonce="n-future",
+                          sentAt="2026-12-06T00:00:01+00:00", request=req)
+    try:
+        b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", future), now=now)
+        raise AssertionError("far-future mail accepted")
+    except BindingError as e:
+        assert "freshness" in str(e)
+    missing = signed_block(a, "SendMessage", nonce="n-nodate", request=req)
+    del missing["sentAt"]
+    del missing["sig"]
+    from a2a_mail.binding import _canonical
+    missing["sig"] = crypto.sign(a.sign_priv, _canonical(missing))
+    try:
+        b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", missing), now=now)
+        raise AssertionError("sentAt-less mail accepted")
+    except BindingError as e:
+        assert "sentAt" in str(e)
+
+
+def t_handler_failure_releases_nonce():
+    # v3 #16: a failing handler releases the nonce claim and answers
+    # InternalError (-32603); the SAME mail can then be retried.
+    state = {"fail": True, "n": 0}
+
+    def flaky(msg):
+        state["n"] += 1
+        if state["fail"]:
+            raise RuntimeError("boom")
+        return "recovered"
+
+    a, b = fresh_pair(handler=flaky)
+    s, body = a.compose_send_message("bob", "try me")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:Error" in r1[0]
+    assert a.receive(*r1) is None
+    assert a.last_error["code"] == -32603
+    state["fail"] = False
+    r2 = b.receive(s, body)  # identical mail, same nonce: must execute now
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert state["n"] == 2
+
+
+def t_terminal_state_not_rolled_back():
+    # v3 #15: a stale WORKING TaskResult must not roll a COMPLETED task back.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "finish me")
+    reply = b.receive(s, body)
+    task = envelope.parse_body(reply[1])["task"]
+    assert a.receive(*reply) is None
+    stale = dict(task)
+    stale["status"] = {"state": "TASK_STATE_WORKING",
+                       "timestamp": "2020-01-01T00:00:00Z"}
+    block = signed_block(b, "TaskResult", to="alice", nonce="n-stale", task=stale)
+    subj = envelope.build_subject("TaskResult", task["id"], task["contextId"])
+    assert a.receive(subj, envelope.build_body("x", block)) is None
+    stored = list(a.ledger.data["tasks"].values())[0]
+    assert stored["status"]["state"] == "TASK_STATE_COMPLETED"
+
+
+def t_unsupported_op_method_not_found():
+    # v3 #14: a verified but unsupported op is answered -32601.
+    a, b = fresh_pair()
+    block = signed_block(a, "CancelTask", nonce="n-cancel",
+                         request={"id": "whatever"})
+    reply = b.receive(envelope.build_subject("CancelTask", "whatever"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32601
+    assert a.last_error["message"] == "MethodNotFoundError"
+
+
+def t_old_integer_binding_rejected():
+    # Integer-versioned blocks (0.1.0-alpha.1, /2) stay rejected.
+    a, b = fresh_pair()
+    block = signed_block(a, "GetTask", nonce="n-old-ver", request={"id": "t1"})
+    block["binding"] = "0.1.0-alpha.2"
+    del block["sig"]
+    from a2a_mail.binding import _canonical
+    block["sig"] = crypto.sign(a.sign_priv, _canonical(block))
+    expect_binding_error(b, envelope.build_subject("GetTask", "t1"),
+                         envelope.build_body("x", block), "unknown binding")
+
+
+def t_nonce_claim_is_atomic_check_and_set():
+    # v3 #12: claim_processed is one locked check-and-set operation.
+    from a2a_mail import Ledger
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    led = Ledger(path)
+    assert led.claim_processed("p:n1", "SendMessage") is True
+    assert led.claim_processed("p:n1", "SendMessage") is False
+    assert Ledger(path).claim_processed("p:n1", "SendMessage") is False  # persisted
+    led.release_processed("p:n1")
+    assert led.claim_processed("p:n1", "SendMessage") is True
+
+
+def t_mime_multipart_and_charset():
+    # v3 #13: receive_email extracts the text/plain part of a multipart
+    # mail (attachments ignored) and honours the declared charset.
+    from email.message import EmailMessage
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "mime hello")
+    m = EmailMessage()
+    m["From"] = "alice@example.invalid"
+    m["To"] = "bob@example.invalid"
+    m["Subject"] = s
+    m.set_content("<p>html version, no block here</p>", subtype="html")
+    m.add_alternative("café note\n\n" + body, subtype="plain", charset="iso-8859-1")
+    m.add_attachment(b"\x00\x01\x02", maintype="application",
+                     subtype="octet-stream", filename="blob.bin")
+    reply = b.receive_email(m.as_bytes())
+    assert reply and "#op:TaskResult" in reply[0]
+    # composed mails declare their content type explicitly
+    assert a.compose_send_message("bob", "x").headers["Content-Type"] == \
+        "text/plain; charset=utf-8"
+
+
+def t_size_limits():
+    # v3 #13: oversize mail and oversize blocks are rejected.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "small")
+    big_body = ("x" * 1_100_000) + "\n" + body
+    expect_binding_error(b, s, big_body, "size limit")
+    block = signed_block(a, "GetTask", nonce="n-big-block",
+                         request={"id": "t1"}, pad="y" * 300_000)
+    expect_binding_error(b, envelope.build_subject("GetTask", "t1"),
+                         envelope.build_body("x", block), "size limit")
+
+
+def t_jcs_canonicalization_and_strict_parsing():
+    # alpha.3 #1: signatures are over JCS (RFC 8785), not the old Python
+    # json.dumps form. The number example is RFC 8785 Appendix B.
+    from a2a_mail.binding import _canonical
+    assert _canonical({"b": 1, "a": 2}) == b'{"a":2,"b":1}'
+    assert _canonical({"numbers": [333333333.33333329, 1e30, 4.50, 2e-3, 1e-27]}) == \
+        b'{"numbers":[333333333.3333333,1e+30,4.5,0.002,1e-27]}'
+    assert _canonical({"a": "€"}) == '{"a":"€"}'.encode("utf-8")
+    a, b = fresh_pair()
+    dup = ('summary\n\n---A2A-JSON---\n{"binding": "x", "binding": "y"}\n'
+           '---END A2A---\n')
+    expect_binding_error(b, envelope.build_subject("SendMessage"), dup, "duplicate")
+    nan = 'summary\n\n---A2A-JSON---\n{"binding": NaN}\n---END A2A---\n'
+    expect_binding_error(b, envelope.build_subject("SendMessage"), nan, "constant")
+
+
+def t_get_task_history_length():
+    # alpha.3 #3: historyLength trims the returned history to the last N
+    # entries (stored task untouched); invalid values answer -32602.
+    import a2a.types as at
+    from a2a_mail import codec
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def rich_handler(msg):
+        ts = Timestamp()
+        ts.FromDatetime(datetime.now(timezone.utc))
+        extra1 = codec.new_text_message("second", role=at.Role.ROLE_AGENT,
+                                        message_id="m-extra-1",
+                                        context_id=msg.context_id, task_id=msg.task_id)
+        extra2 = codec.new_text_message("third", role=at.Role.ROLE_AGENT,
+                                        message_id="m-extra-2",
+                                        context_id=msg.context_id, task_id=msg.task_id)
+        return at.Task(status=at.TaskStatus(
+            state=at.TaskState.TASK_STATE_COMPLETED, timestamp=ts),
+            history=[msg, extra1, extra2])
+
+    a, b = fresh_pair(handler=rich_handler)
+    s, body = a.compose_send_message("bob", "first")
+    reply = b.receive(s, body)
+    task_id = envelope.parse_body(reply[1])["task"]["id"]
+    s2, body2 = a.compose_get_task("bob", task_id, history_length=2)
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    hist = envelope.parse_body(r2[1])["task"]["history"]
+    assert [h["messageId"] for h in hist] == ["m-extra-1", "m-extra-2"], hist
+    assert len(b.ledger.get_task(task_id, peer="alice")["history"]) == 3
+    s3, body3 = a.compose_get_task("bob", task_id, history_length=-1)
+    r3 = b.receive(s3, body3)
+    assert r3 and "#op:Error" in r3[0]
+    assert a.receive(*r3) is None
+    assert a.last_error["code"] == -32602
+    block = signed_block(a, "GetTask", nonce="n-hist-str",
+                         request={"id": task_id, "historyLength": "2"})
+    r4 = b.receive(envelope.build_subject("GetTask", task_id),
+                   envelope.build_body("x", block))
+    assert r4 and "#op:Error" in r4[0]
+
+
+def t_unsolicited_task_result_ignored():
+    # alpha.3 #4: a TaskResult that answers no recorded outgoing request
+    # (and names no task already held for that peer) changes no state.
+    a, b = fresh_pair()
+    task = {"id": "unsolicited-task", "contextId": "ctx-u",
+            "status": {"state": "TASK_STATE_COMPLETED",
+                       "timestamp": datetime.now(timezone.utc).isoformat()},
+            "history": [{"messageId": "never-sent", "role": "ROLE_USER",
+                         "parts": [{"text": "forged history"}]}]}
+    block = signed_block(b, "TaskResult", to="alice", nonce="n-unsolicited", task=task)
+    subj = envelope.build_subject("TaskResult", "unsolicited-task", "ctx-u")
+    assert a.receive(subj, envelope.build_body("x", block)) is None
+    assert a.ledger.get_task("unsolicited-task", peer="bob") is None
+    assert a.ledger.data["tasks"] == {}
+
+
+def t_ledger_peer_is_required():
+    # alpha.3 #5: no unscoped task keys exist in the Ledger API.
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    led = Ledger(path)
+    for call in (lambda: led.get_task("t1"),
+                 lambda: led.put_task({"id": "t1"})):
+        try:
+            call()
+            raise AssertionError("unscoped ledger call was accepted")
+        except TypeError:
+            pass
+    try:
+        led.get_task("t1", peer="")
+        raise AssertionError("empty peer was accepted")
+    except ValueError:
+        pass
+
+
+def t_return_immediately_false_unsupported():
+    # alpha.3 #9: configuration.returnImmediately explicitly false is a
+    # request this binding cannot honour: -32004, handler not run.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "done"
+
+    a, b = fresh_pair(handler=handler)
+    req = {"message": {"messageId": "m-ri", "role": "ROLE_USER",
+                       "parts": [{"text": "wait for me"}]},
+           "configuration": {"returnImmediately": False}}
+    block = signed_block(a, "SendMessage", nonce="n-ri-false", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32004
+    assert a.last_error["message"] == "UnsupportedOperationError"
+    assert calls["n"] == 0
+    req["configuration"] = {"returnImmediately": True}
+    block = signed_block(a, "SendMessage", nonce="n-ri-true", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0]
+    assert calls["n"] == 1
+
+
+def t_input_required_resume():
+    # alpha.3 #10: a handler may park a task in INPUT_REQUIRED; the client
+    # resumes it with a continuation SendMessage naming the task id.
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def handler(msg):
+        from a2a_mail import codec
+        if codec.message_text(msg) == "start":
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            return at.Task(status=at.TaskStatus(
+                state=at.TaskState.TASK_STATE_INPUT_REQUIRED, timestamp=ts),
+                history=[msg])
+        return "input accepted"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "start")
+    r1 = b.receive(s, body)
+    task = envelope.parse_body(r1[1])["task"]
+    assert task["status"]["state"] == "TASK_STATE_INPUT_REQUIRED", task["status"]
+    assert a.receive(*r1) is None  # solicited result: recorded
+    s2, body2 = a.compose_send_message("bob", "here is the input",
+                                       task_id=task["id"])
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    task2 = envelope.parse_body(r2[1])["task"]
+    assert task2["id"] == task["id"]
+    assert task2["status"]["state"] == "TASK_STATE_COMPLETED"
+
+
+def t_crash_recovery_semantics():
+    # alpha.3 #7: recovery after a crash is by (messageId, fresh nonce).
+    # A committed task is re-answered even if the message index was
+    # never written; with no committed task, the message executes.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-task", "contextId": "ctx-crash",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-crash", "role": "ROLE_USER",
+                              "parts": [{"text": "do it"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-crash", "role": "ROLE_USER",
+                       "contextId": "ctx-crash", "parts": [{"text": "do it"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-crash-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0]
+    assert envelope.parse_body(reply[1])["task"]["id"] == "committed-task"
+    assert calls["n"] == 0, "committed task was re-executed"
+    # No committed task: an earlier claim alone (crash before commit)
+    # does not block a fresh-nonce retry of the same messageId.
+    b.ledger.claim_processed("alice:nonce-from-crashed-mail", "SendMessage")
+    req2 = {"message": {"messageId": "m-crash-2", "role": "ROLE_USER",
+                        "parts": [{"text": "do it too"}]}}
+    block2 = signed_block(a, "SendMessage", nonce="n-crash-2", request=req2)
+    reply2 = b.receive(envelope.build_subject("SendMessage"),
+                       envelope.build_body("x", block2))
+    assert reply2 and "#op:TaskResult" in reply2[0]
+    assert calls["n"] == 1
+
+
+def t_mime_base64_without_charset():
+    # alpha.3 #8: a base64 Content-Transfer-Encoding is reversed by the
+    # receiver, and an undeclared charset falls back to UTF-8.
+    import base64
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "base64 café")
+    raw = (
+        "From: alice@example.invalid\r\n"
+        "To: bob@example.invalid\r\n"
+        f"Subject: {s}\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/plain\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "Message-ID: <mime-b64@a2a-mail.invalid>\r\n"
+        "\r\n"
+        + base64.b64encode(body.encode("utf-8")).decode("ascii")
+    )
+    reply = b.receive_email(raw)
+    assert reply and "#op:TaskResult" in reply[0]
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -312,7 +764,7 @@ if __name__ == "__main__":
     check("missing messageId rejected by app check", t_missing_message_id_rejected)
     check("replay does not execute twice", t_replay_not_executed_twice)
     check("sealed payload roundtrip", t_sealed_roundtrip)
-    check("GetTask unknown -> Error -32002", t_get_task_unknown)
+    check("GetTask unknown -> Error -32001", t_get_task_unknown)
     check("forwarded mail rejected by recipient binding", t_forwarded_to_wrong_recipient_rejected)
     check("missing/empty nonce rejected", t_missing_or_empty_nonce_rejected)
     check("malformed inputs raise only BindingError", t_malformed_inputs_raise_only_binding_error)
@@ -321,5 +773,25 @@ if __name__ == "__main__":
     check("handler may return a non-terminal Task", t_handler_may_return_nonterminal_task)
     check("threading headers on compose and reply", t_threading_headers)
     check("nonce retention pruning", t_nonce_retention_pruning)
+    check("client-chosen taskId -> TaskNotFoundError -32001", t_client_chosen_task_id_rejected)
+    check("continuation of a known task", t_continuation_of_known_task)
+    check("messageId idempotency across fresh nonce", t_message_id_idempotency)
+    check("sealed subject mismatch rejected both ways", t_sealed_subject_mismatch_rejected)
+    check("sentAt freshness window", t_sent_at_freshness_window)
+    check("handler failure releases nonce, Error -32603", t_handler_failure_releases_nonce)
+    check("terminal state not rolled back", t_terminal_state_not_rolled_back)
+    check("unsupported op -> MethodNotFoundError -32601", t_unsupported_op_method_not_found)
+    check("integer-versioned binding rejected", t_old_integer_binding_rejected)
+    check("nonce claim is atomic check-and-set", t_nonce_claim_is_atomic_check_and_set)
+    check("MIME multipart extraction and charset", t_mime_multipart_and_charset)
+    check("size limits enforced", t_size_limits)
+    check("JCS canonicalization and strict JSON parsing", t_jcs_canonicalization_and_strict_parsing)
+    check("GetTask historyLength trimming and -32602", t_get_task_history_length)
+    check("unsolicited TaskResult ignored", t_unsolicited_task_result_ignored)
+    check("ledger peer argument is required", t_ledger_peer_is_required)
+    check("returnImmediately=false -> -32004", t_return_immediately_false_unsupported)
+    check("INPUT_REQUIRED task resumed by continuation", t_input_required_resume)
+    check("crash recovery by messageId with fresh nonce", t_crash_recovery_semantics)
+    check("MIME base64 CTE without charset", t_mime_base64_without_charset)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

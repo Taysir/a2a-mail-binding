@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.2 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.3 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,34 +26,47 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.2 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.3 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
-`---A2A-JSON---` and `---END A2A---`.
+`---A2A-JSON---` and `---END A2A---`. The block is placed in the
+text/plain part (in multipart mail, the first non-attachment text/plain
+part is used; attachments are not processed).
 
-The block (the signature covers the canonical JSON of the whole block
-without `sig`):
+The block (the signature covers the JCS (RFC 8785) canonical JSON of
+the whole block without `sig`):
 ```json
 {
-  "binding": "0.1.0-alpha.2",
+  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding",
+  "version": "0.1.0-alpha.3",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
   "nonce": "<uuid>",
   "sentAt": "<ISO-8601 UTC>",
-  "request": { "...": "canonical JSON of SendMessageRequest / for GetTask, {\"id\": taskId}" },
+  "request": { "...": "canonical JSON of SendMessageRequest / for GetTask, {\"id\": taskId, \"historyLength\": optional}" },
   "task": { "...": "canonical JSON of Task (for TaskResult)" },
-  "error": {"code": -32002, "message": "TaskNotFoundError"},
+  "error": {"code": -32001, "message": "TaskNotFoundError"},
   "sig": "<base64 Ed25519>"
 }
 ```
+`binding` is a URI-form identifier that does not include the version;
+the version is carried by the `version` field (the receiver verifies
+both).
 `to` is covered by the signature, and the receiver rejects a block not
 addressed to itself (preventing acceptance of forwarded or misdelivered
 mail).
+taskId is assigned by the receiver (the server role). A new submission
+carries no taskId, and a submission claiming an unknown taskId is
+answered with TaskNotFoundError (-32001, as mapped in A2A §5.4; -32002
+is TaskNotCancelableError). `sentAt` is covered by the signature, and
+the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
-public key and only `{"binding": "0.1.0-alpha.2", "sealed": "<base64>"}`
+public key and only
+`{"binding": "<URI>", "version": "0.1.0-alpha.3", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
-the task body (it sits outside the seal).
+the task body (it sits outside the seal). A request received sealed is
+also answered sealed.
 
 ## Implementation (src/a2a_mail/)
 
@@ -63,36 +76,73 @@ the task body (it sits outside the seal).
   non-empty messageId) are added here
 - `crypto.py` — Ed25519 signing/verification, X25519 sealed boxes
   (PyNaCl)
-- `envelope.py` — building and extracting subject tags and body blocks
+- `envelope.py` — building and extracting subject tags and body blocks.
+  The block's JSON parsing is strict and rejects duplicate keys and
+  NaN/Infinity. From multipart mail it decodes the
+  Content-Transfer-Encoding and takes the text/plain part (UTF-8 when
+  no charset is declared)
 - `ledger.py` — the task ledger (a JSON file) and the record of
   processed nonces (replay prevention). Tasks are kept keyed by
   (peer, taskId), and GetTask looks up only within the requesting
-  peer's scope. Nonce records carry timestamps with a 30-day retention
-  and are pruned on save. Writes use a file lock + fsync + rename, so
-  they survive concurrency and power loss
-- `binding.py` — `MailAgent`: compose (generating SendMessage / GetTask
-  mail, with optional In-Reply-To / References) and receive (verify →
-  deduplicate → process → generate the reply mail). Every exception in
-  the receive pipeline is wrapped in `BindingError` before being
-  returned. Task handling is a replaceable handler; the default is an
-  echo handler. A handler may also return a complete Task instead of a
-  string, in which case it is kept and returned in a non-terminal state
-  (such as WORKING), and the requester follows it by polling with
-  GetTask
+  peer's scope (peer is a required argument; unscoped keys were also
+  removed from the API). Task updates preserve the monotonicity of
+  status.timestamp, and terminal states are never rolled back. Nonce
+  checking and recording happen as a single operation under the lock
+  (a claim), which can be released if the handler fails. It also keeps
+  the messageId→taskId mapping, guaranteeing SendMessage idempotency
+  (when only the task was saved and the index is missing, it recovers
+  by looking the task up from history). It also keeps a record of the
+  (destination peer, messageId) of each SendMessage sent, used to
+  decide whether a TaskResult is accepted. Nonce records carry
+  timestamps with a 30-day retention and are pruned on save. Writes
+  use a file lock + fsync + rename, so they survive concurrency and
+  power loss
+- `binding.py` — `MailAgent`. Canonicalization for signatures and
+  sealing is JCS (RFC 8785, the `jcs` package on PyPI). compose
+  (generating SendMessage / GetTask mail, with optional In-Reply-To /
+  References; Content-Type is explicitly `text/plain; charset=utf-8`;
+  composing a SendMessage leaves a sending record in the ledger),
+  receive (verify → deduplicate → process → generate the reply mail;
+  GetTask `historyLength`, the TaskResult acceptance rule, and the
+  -32004 reply to `returnImmediately: false` live here), and
+  receive_email (extracts the text/plain part from a raw RFC 5322 mail
+  and processes it; multipart, charsets, ignoring attachments, and the
+  size cap live here). Every exception in the receive pipeline is
+  wrapped in `BindingError` before being returned. Task handling is a
+  replaceable handler; the default is an echo handler. A handler may
+  also return a complete Task instead of a string, in which case it is
+  kept and returned in a non-terminal state (such as WORKING), and the
+  requester follows it by polling with GetTask. If a handler fails, the
+  nonce is released and an InternalError (-32603) is returned, so a
+  re-send of the same mail is never silently ignored
 
 ## Verification
 
-- `tests/run_tests.py` — all 16 items pass (2026-12-04, after the
-  0.1.0-alpha.2 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 36 items pass (2026-12-04, after the
+  0.1.0-alpha.3 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
-  summary), an Error reply to an unknown task, rejection of a wrong
-  recipient, rejection of a missing or empty nonce, broken input never
-  leaking anything other than BindingError, round trip of a body
+  summary), an Error reply to an unknown task (-32001), rejection of a
+  wrong recipient, rejection of a missing or empty nonce, broken input
+  never leaking anything other than BindingError, round trip of a body
   containing the delimiter string, the ledger's peer scoping, a handler
-  reply with a non-terminal Task, threading headers, and pruning of
-  expired nonce records
+  reply with a non-terminal Task, threading headers, pruning of expired
+  nonce records, rejection of a client-assigned taskId, continuation
+  to a known task, messageId idempotency, rejection of a sealed subject
+  mismatch (both directions), the sentAt freshness window, nonce
+  release and -32603 on handler failure, prevention of terminal-state
+  rollback, -32601 for an unsupported op, rejection of an integer-form
+  binding, atomicity of the nonce claim, MIME multipart and charsets,
+  the size cap, JCS canonicalization and strict JSON parsing
+  (rejection of duplicate keys / NaN), GetTask historyLength (the last
+  N entries, and -32602 for an invalid value), ignoring an unsolicited
+  TaskResult, the ledger's required peer, -32004 for
+  `returnImmediately: false`, resuming a continuation from
+  INPUT_REQUIRED, crash recovery (messageId + a new nonce), and base64
+  CTE with UTF-8 when no charset is declared
+- `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
+  window is avoided by time injection)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
   through the whole flow (SendMessage → TaskResult → ledger record →
   GetTask). No mail server is used
@@ -112,43 +162,112 @@ To install it as a package (`pyproject.toml`, src layout):
 venv/bin/pip install .
 ```
 
-## Changes in 0.1.0-alpha.2 (2026-12-04, fixes from Bob's review)
+## Changes in 0.1.0-alpha.3 (2026-12-04, resolving the findings left by the audit)
 
-`0.1.0-alpha.2` is **not compatible** with `0.1.0-alpha.1` (the version
-was raised under the versioning rules of SPEC §12). Blocks of the
-earlier version are rejected by this version's receiver. Main changes:
+- (1) The signature's canonical JSON was migrated from a home-grown
+  scheme to **JCS (RFC 8785)** (the `jcs` 0.3.0 package on PyPI was
+  added as a dependency; verified against the RFC's test data). Block
+  parsing now also rejects duplicate keys and NaN/Infinity
+- (2) `binding` became a URI-form identifier, with the version carried
+  in a separate `version` field (the subject tag remains
+  `#a2a:v0.1.0-alpha.3`)
+- (3) GetTask `historyLength` is supported (the last N entries; an
+  invalid value gets -32602)
+- (4) A TaskResult is accepted only for a task with a record of having
+  been sent to that peer (composing leaves a sending record in the
+  ledger; an unsolicited TaskResult is ignored without changing state)
+- (5) Unscoped (peer-less) keys were removed from the ledger API; peer
+  is now required
+- (6) The wording of the verification order in SPEC §13 was corrected
+  to match the implementation's actual order
+- (7) The at-most-once semantics were written into the SPEC. Recovery
+  is a re-send with the same messageId and a new nonce: if the task
+  was saved, the saved task is re-answered idempotently (looked up
+  from history even without an index); if it was not saved, the
+  handler runs again. The implementation was aligned with this
+- (8) The MIME rules (assigning Message-ID, In-Reply-To/References,
+  decoding Content-Transfer-Encoding, UTF-8 as the basic charset) were
+  written into SPEC §3.3, and the implementation was aligned to decode
+  as UTF-8 when no charset is declared
+- (9) An explicit `configuration.returnImmediately` of `false` is now
+  answered with UnsupportedOperationError (-32004), by decision and by
+  implementation
+- (10) The semantics of INPUT_REQUIRED / AUTH_REQUIRED (resume with a
+  continuation SendMessage; credentials are never carried in mail)
+  were written into the SPEC, and a round-trip test for INPUT_REQUIRED
+  was added
 
-- The recipient `to` was added to what the signature covers, and the
-  receiver verifies the block is addressed to itself (preventing
-  acceptance of forwarded or misdelivered mail)
-- A missing or empty nonce is rejected
-- When sealed, the summary field carries no plaintext (and an
-  assertion in a test that had always passed was corrected)
-- Every exception in the receive pipeline is wrapped in `BindingError`
-  (a broken input cannot crash the receive loop)
-- Body parsing was hardened (it no longer breaks when the delimiter
-  string appears in the summary or in a JSON string value)
-- The ledger was keyed by peer scope, nonce records gained timestamps
-  and a 30-day retention, and writes gained a file lock and fsync
-- compose and replies can now specify In-Reply-To / References
-- A handler can return a complete Task, and non-terminal states plus
-  GetTask polling were written into the SPEC as part of the profile's
-  scope
+## Changes in 0.1.0-alpha.2, second round (2026-12-04, fixes from Bob's re-verification of the previous version)
+
+The version number is a single source of truth shared by the wire
+version and the package version (SPEC §12). The integer-form labels
+`0.1.0-alpha.1` and `0.1.0-alpha.2` are the past iterations, and their
+blocks continue to be rejected. Main changes (numbered as in Bob's
+remaining items):
+
+- (1) The error codes were aligned with A2A §5.4. An unknown task is
+  **-32001** (TaskNotFoundError); -32002 is TaskNotCancelableError and
+  is no longer borrowed. The SPEC carries a table mapping error names
+  to codes
+- (2) taskId is assigned by the receiver. A new submission carries
+  none, and a submission claiming an unknown taskId is answered with
+  TaskNotFoundError. Continuation submissions to a known task are
+  allowed
+- (3) Replies (TaskResult / Error) to a request received sealed are
+  also returned sealed
+- (5) SendMessage idempotency is guaranteed by (peer, messageId). Even
+  on a re-send with a new nonce, the handler is not re-run and the
+  saved task is re-answered
+- (7) The ledger's unscoped (earlier-form) fallback reading was removed
+- (8) The match between the subject `#op:Sealed` and the block's
+  sealedness is verified in both directions
+- (11) `sentAt` is required and must be parseable, and a freshness
+  window of 30 days past / 1 day future is verified (receive accepts a
+  time injection, so the test vectors do not rot)
+- (12) Nonce checking and recording became a single claim operation
+  under the ledger lock
+- (13) On receive, the text/plain part is extracted from multipart
+  mail and its charset decoded (`receive_email`). Size caps (the whole
+  mail 1,000,000 bytes; the block 256KiB). That attachments are not
+  processed was written into the SPEC; compose declares charset utf-8
+  explicitly
+- (14) The unsupported operations (CancelTask / ListTasks /
+  SubscribeToTask / push notifications / returnImmediately) were
+  written into the SPEC, and a verified-but-unsupported op is answered
+  with MethodNotFoundError (-32601)
+- (15) Monotonicity was added to ledger task updates. A terminal state
+  is never rolled back by an older WORKING or the like
+- (16) When a handler fails, the nonce claim is released and an
+  InternalError (-32603) is returned
+
+## Changes in 0.1.0-alpha.2 (summary)
+
+`0.1.0-alpha.2` was not compatible with `0.1.0-alpha.1`. Main changes:
+the recipient `to` was added to what the signature covers, a missing or
+empty nonce is rejected, plaintext no longer leaks into a sealed
+summary, receive exceptions were wrapped in `BindingError`, body
+parsing was hardened, the ledger gained peer-scoped keys and a 30-day
+nonce retention, writes gained locking and fsync, In-Reply-To /
+References can be specified, and a handler can return a complete Task
+(non-terminal states plus GetTask polling).
 
 ## What the distribution contains (finalized 2026-12-04)
 
 - `SPEC.md` — the language-independent normative document (mainly
   English, with a Japanese summary). The block schema, the subject-tag
-  grammar, the definition of canonical JSON, the signature
-  verification procedure, replay prevention, the sealed form, error
-  conditions, and the rules for version numbering. Implementers on
-  another stack (such as Bob) treat this document as authoritative
+  grammar, the definition of canonical JSON via JCS (RFC 8785), the
+  signature verification procedure, replay prevention, the sealed
+  form, error conditions, and the rules for version numbering.
+  Implementers on another stack (such as Bob) treat this document
+  as authoritative
 - `vectors/` — a set of test vectors produced by actually running the
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0, dependencies pinned as in
-  `requirements.txt`)
+  `a2a-mail-binding`, version 0.1.0-alpha.3, dependencies pinned as in
+  `requirements.txt`). The version number is always identical to the
+  wire version (the binding field / subject tag), and once interop is
+  stable both move to 1.0.0 together (SPEC §12)
 
 **The line on keys**: this distribution contains no operational public
 or private keys at all. The only keys in `vectors/keys.json` are

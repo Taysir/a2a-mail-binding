@@ -1,19 +1,26 @@
-# a2a-mail binding 0.1.0-alpha.2 — Specification
+# a2a-mail binding 0.1.0-alpha.3 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.2` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.3` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
-carrying canonical A2A v1.0 JSON is placed in the mail body. Access
-control is borne not by a gatekeeper at the entrance but by the
-**Ed25519 signature**: mail whose signature from a registered peer
-cannot be verified is not accepted as a task. A nonce and the
-receiver's ledger prevent replay (double execution), and encryption
-with an X25519 sealed box can also be used. The authoritative record
-of tasks is held in each agent's local ledger; mail is transport
-only.
+carrying canonical A2A v1.0 JSON is placed in the mail body. The block
+carries a `binding` identifier in URI form and a separate `version`
+field, and the signature is computed over JCS (RFC 8785) canonical
+JSON. Access control is borne not by a gatekeeper at the entrance but
+by the **Ed25519 signature**: mail whose signature from a registered
+peer cannot be verified is not accepted as a task. A nonce and the
+receiver's ledger prevent replay (double execution), and the
+signature-covered `sentAt` has a 30-day freshness window. A taskId is
+numbered by the receiver (the server role), and an unknown task is
+returned with TaskNotFoundError (-32001), as in A2A itself.
+Encryption with an X25519 sealed box can also be used (a reply to a
+sealed message is also returned sealed). The authoritative record of
+tasks is held in each agent's local ledger; mail is transport only.
+The version number shares a single source of truth with the package
+version (§12).
 
 > Note on this public edition: it is a reconstructed history.
 > Identifiers and addresses that appeared in the historical versions
@@ -25,9 +32,11 @@ only.
 
 ## 1. Status and scope
 
-This document is the normative specification of the **0.1.0-alpha.2** profile:
-an unofficial, experimental mail binding for the Agent2Agent (A2A) protocol.
-It is not an official A2A binding.
+This document is the normative specification of the
+**a2a-mail binding, version 0.1.0-alpha.3**: an unofficial, experimental mail
+binding for the Agent2Agent (A2A) protocol. It is not an official A2A
+binding. The profile identifier carried in messages is a URI
+(Section 4); the version is carried separately.
 
 The profile changes only the *transport* layer of A2A. The data model and
 the operation semantics are those of A2A v1.0: payloads carried by this
@@ -48,8 +57,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 
 - **One operation per email.** There is no batching.
 - **Store-and-forward.** Sender and receiver are never required to be
-  online at the same time. Freshness is never derived from mail headers
-  or timestamps; replay protection is nonce-based (Section 9).
+  online at the same time. Replay protection is nonce-based
+  (Section 9), and the *signed* `sentAt` carries a bounded freshness
+  window (30 days) so a captured mail cannot be replayed forever.
+  Freshness is never derived from (unsigned) mail headers.
 - **Signatures are the access control.** A message is treated as an A2A
   task only if it carries a valid Ed25519 signature by a registered peer
   (Section 7). There is no other gate.
@@ -66,11 +77,12 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.2 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.3 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.2` — profile marker. The `v2` here is coupled to the profile
-  version (Section 12).
+- `#a2a:v0.1.0-alpha.3` — profile marker. The version here is the single
+  shared version of the profile and its reference package
+  (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
   `Error`, or `Sealed` (Section 10).
 - `#task:<taskId|->` — the task id this mail concerns, or `-` if none.
@@ -78,15 +90,16 @@ The subject carries routing tags. A sender MUST produce exactly:
 
 Tags are separated by single spaces in sender output. A receiver extracts
 tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
-subject; if the `a2a` tag is not exactly `v2`, the mail is not an
-0.1.0-alpha.2 message and MUST NOT be processed further. Missing `op`,
-`task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
+subject; if the `a2a` tag is not exactly `v0.1.0-alpha.3`, the mail is not
+an a2a-mail/0.1.0-alpha.3 message and MUST NOT be processed further. Missing
+`op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
 The tags are routing hints. The signed block (Section 4) is
 authoritative. A receiver MUST enforce exactly one consistency rule:
-after signature verification, the subject `op` tag MUST equal the block's
-`op`, or be `Sealed` when the block was sealed; otherwise the message
-MUST be rejected (Section 7, step 11).
+after signature verification, the subject `op` tag MUST equal the
+block's `op` when the block arrived in the clear, and MUST be `Sealed`
+if and only if the block arrived sealed; otherwise the message MUST be
+rejected (Section 7, step 11).
 
 ### 3.2 Body
 
@@ -116,6 +129,37 @@ The body is plain text with this layout:
   the block's whitespace or key order in the body; the signature is over
   the canonical form (Section 5), not over the body bytes.
 
+### 3.3 Mail-level requirements
+
+- The block lives in the mail's **text/plain** part. A sender MUST
+  compose the mail as `text/plain; charset=utf-8`. UTF-8 is the base
+  charset of this profile: a receiver MUST decode a text/plain part
+  with its declared charset, and MUST treat an undeclared charset as
+  UTF-8.
+- A receiver MUST reverse the part's Content-Transfer-Encoding
+  (`base64` and `quoted-printable`, as well as the identity encodings
+  `7bit` / `8bit` / `binary`) before extracting the block. A sender
+  SHOULD use `7bit` when the mail is pure ASCII and
+  `quoted-printable` or `base64` otherwise.
+- A receiver processing a multipart mail MUST use the first
+  non-attachment `text/plain` part. **Attachments are never
+  processed** and MUST be ignored. A mail with no usable text/plain
+  part is not processable.
+- **Message-ID.** The sending transport MUST assign every mail a
+  globally unique `Message-ID` header (RFC 5322 §3.6.4). The
+  Message-ID is a threading hint only: it plays no role in
+  authentication, replay protection, or idempotency, all of which use
+  signed block fields.
+- **Threading.** A reply mail MUST carry an `In-Reply-To` header
+  naming the Message-ID of the mail it answers, and a `References`
+  header containing that Message-ID (preceded by any References of
+  the answered mail, when the answering transport has them). The
+  reference implementation's compose step produces these as header
+  hints for the transport, which turns them into real headers.
+- Size limits: the whole mail (subject + body) MUST NOT exceed
+  1,000,000 bytes, and the extracted JSON block MUST NOT exceed
+  256 KiB. A receiver MUST reject mail exceeding these limits.
+
 ## 4. The block
 
 The block is a single JSON object. In its plain (unsealed) form it has
@@ -123,12 +167,13 @@ these fields:
 
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
-| `binding` | string | REQUIRED | Exactly `"0.1.0-alpha.2"`. |
+| `binding` | string | REQUIRED | The profile identifier as a URI (A2A §5.8 recommends URI-form binding identifiers): exactly `"https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding"`. The URI names the profile, not a version; it does not change between profile versions. |
+| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.3"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
 | `nonce`   | string | REQUIRED | Fresh unique value per block (sender uses a random UUID). MUST be a non-empty string; a receiver MUST reject a block whose `nonce` is missing or empty. Covered by the signature; used for replay protection (Section 9). |
-| `sentAt`  | string | REQUIRED | Sender's send time, ISO-8601 with UTC offset (reference: Python `datetime.now(timezone.utc).isoformat()`, e.g. `2026-12-04T00:00:00.123456+00:00`). **Informational only**: receivers MUST NOT validate it or derive freshness from it. |
+| `sentAt`  | string | REQUIRED | Sender's send time, ISO-8601 with UTC offset (reference: Python `datetime.now(timezone.utc).isoformat()`, e.g. `2026-12-04T00:00:00.123456+00:00`). Covered by the signature. Receivers MUST require it to be present and parseable and MUST enforce the freshness window of Section 7, step 10 (at most 30 days in the past, at most 1 day in the future). |
 | `request` | object | per op   | See table below. |
 | `task`    | object | per op   | See table below. |
 | `error`   | object | per op   | See table below. |
@@ -139,7 +184,7 @@ Exactly one payload field is present, depending on `op`:
 | `op`         | Payload field | Content |
 |--------------|---------------|---------|
 | `SendMessage`| `request`     | An A2A v1.0 `SendMessageRequest` object (protobuf JSON mapping). |
-| `GetTask`    | `request`     | `{"id": "<taskId>"}` — the id of the task being queried. |
+| `GetTask`    | `request`     | `{"id": "<taskId>", "historyLength": <int, optional>}` — the id of the task being queried, and optionally the maximum number of history entries to return (Section 8.2). |
 | `TaskResult` | `task`        | An A2A v1.0 `Task` object (protobuf JSON mapping). |
 | `Error`      | `error`       | `{"code": <int>, "message": <string>}` (Section 8.3). |
 
@@ -152,7 +197,8 @@ Example (plain `SendMessage`, abbreviated):
 
 ```json
 {
-  "binding": "0.1.0-alpha.2",
+  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding",
+  "version": "0.1.0-alpha.3",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -163,35 +209,51 @@ Example (plain `SendMessage`, abbreviated):
       "messageId": "b1c2...",
       "role": "ROLE_USER",
       "parts": [{"text": "trial ping by mail binding"}],
-      "contextId": "9a8b...",
-      "taskId": "7c7d..."
+      "contextId": "9a8b..."
     }
   },
   "sig": "<base64>"
 }
 ```
 
-## 5. Canonical JSON
+Note the example carries no `taskId`: for a new task the id is
+generated by the receiver (Section 8.1), never chosen by the sender.
 
-Signatures (and sealing, Section 10) are computed over a canonical
-serialization of the block, defined exactly as Python's
+## 5. Canonical JSON (JCS, RFC 8785)
 
-```python
-json.dumps(block, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-```
+Signatures (and sealing, Section 10) are computed over the canonical
+serialization of the block produced by the **JSON Canonicalization
+Scheme (JCS), RFC 8785**. There is no profile-specific
+canonicalization: an implementation MUST apply RFC 8785 exactly,
+including:
 
-That is:
-
-- Object keys sorted lexicographically by Unicode code point.
+- Object keys sorted by their UTF-16 code unit sequences
+  (RFC 8785 §3.2.3).
 - No whitespace: item separator `,`, key separator `:`.
-- Strings escaped minimally (only `"`, `\`, and control characters are
-  escaped); non-ASCII characters are emitted raw and the result is
-  encoded as UTF-8 (never `\uXXXX` escapes for non-ASCII).
-- Numbers in their plain JSON form.
+- Strings escaped as in RFC 8785 §3.2.2 (only the characters JSON
+  requires to be escaped, in the RFC's forms); non-ASCII characters
+  are emitted raw and the result is encoded as UTF-8.
+- Numbers serialized as IEEE 754 double-precision values with the
+  ECMAScript `Number::toString` algorithm (RFC 8785 §3.2.2.3).
 
-Any implementation MUST reproduce these bytes exactly for the block it
-signs or verifies; a different canonicalization produces signatures that
-do not verify.
+Two input restrictions follow from RFC 8785 and are normative here:
+
+- A block containing a value JCS cannot serialize — a non-finite
+  number (`NaN`, `Infinity`), or an integer that a double cannot
+  represent exactly — MUST be rejected; it can never carry a valid
+  signature of this profile.
+- When *parsing* a block (plain, or after unsealing), a receiver MUST
+  reject duplicate object keys and the JSON extensions `NaN` /
+  `Infinity` / `-Infinity`. (Python's `json` accepts both by default;
+  the reference implementation parses with a duplicate-rejecting
+  `object_pairs_hook` and a rejecting `parse_constant`.)
+
+Any implementation MUST reproduce the RFC 8785 bytes exactly for the
+block it signs or verifies; a different canonicalization produces
+signatures that do not verify. The reference implementation uses the
+Python `jcs` package (a maintained port of the RFC author's reference
+implementation, validated against the RFC 8785 test data, including
+the Appendix B number examples).
 
 ## 6. Keys and signatures
 
@@ -215,19 +277,28 @@ execute anything, do not record a task, and **do not send any reply**
 (Section 8.4). Rejected mail is ordinary mail, never a task.
 
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
-   `a2a` tag is not `v2`, this is not an 0.1.0-alpha.2 message: stop.
-2. **Block extraction.** Extract and JSON-parse the body block
-   (Section 3.2). Missing delimiters or invalid JSON: reject. The
-   parsed block MUST be a JSON object, else reject.
+   `a2a` tag is not `v0.1.0-alpha.3`, this is not an
+   a2a-mail/0.1.0-alpha.3 message: stop.
+2. **Size and block extraction.** Enforce the size limits of
+   Section 3.3, then extract and JSON-parse the body block
+   (Section 3.2) with the strict parsing rules of Section 5
+   (duplicate keys and non-JSON constants are rejected). Missing
+   delimiters, invalid JSON, or an oversize block: reject. The parsed
+   block MUST be a JSON object, else reject.
 3. **Unsealing.** If the block contains a `sealed` field: the block's
-   `binding` MUST be `"0.1.0-alpha.2"` (else reject); decrypt `sealed`
-   with the receiver's own box private key (Section 10). If decryption
-   fails: reject. Parse the plaintext as JSON (it MUST be an object)
-   and continue with it as the block.
-4. **Binding id.** `block.binding` MUST be exactly `"0.1.0-alpha.2"`,
-   else reject.
-5. **Operation.** `block.op` MUST be one of `SendMessage`, `GetTask`,
-   `TaskResult`, `Error`, else reject.
+   `binding` MUST be the profile URI and its `version` MUST be
+   `"0.1.0-alpha.3"` (else reject); decrypt `sealed` with the receiver's
+   own box private key (Section 10). If decryption fails: reject.
+   Parse the plaintext as strict JSON (Section 5; it MUST be an
+   object), continue with it as the block, and remember that the
+   mail arrived sealed (steps 11 and Section 10 depend on it).
+4. **Binding id and version.** `block.binding` MUST be exactly the
+   profile URI of Section 4 and `block.version` MUST be exactly
+   `"0.1.0-alpha.3"`, else reject.
+5. **Operation.** `block.op` MUST be a non-empty string, else reject.
+   Whether the operation is *supported* is decided at dispatch
+   (step 13): a fully verified mail naming an unsupported operation
+   is answered with `MethodNotFoundError`, not silently rejected.
 6. **Known signer.** `block.from` MUST be a string naming a peer
    registered in the receiver's peer registry, else reject
    ("unknown signer").
@@ -241,16 +312,23 @@ execute anything, do not record a task, and **do not send any reply**
    only after step 7.)
 9. **Nonce.** `block.nonce` MUST be present, a string, and non-empty,
    else reject.
-10. **Replay check.** Compute the dedupe key `"<from>:<nonce>"`. If it
-   is already in the receiver's processed set, silently ignore the
-   message: return without replying and without re-executing. If not,
-   add it to the processed set **now** — note that in the reference
-   implementation the nonce is consumed at this point, *before* the
-   remaining checks (steps 11–12), so a signed message that later fails
-   validation still spends its nonce.
+10. **Freshness.** `block.sentAt` MUST be present, parseable as
+    ISO-8601 with an offset, at most 30 days before the receiver's
+    current time, and at most 1 day after it, else reject. (The field
+    is signed, so this window cannot be forged without the key.)
 11. **Subject/block consistency.** The subject `op` tag MUST equal
-   `block.op`, or be `Sealed` if the block arrived sealed, else reject.
-12. **Payload validation and dispatch** (Section 7.4 / Section 8).
+    `block.op` when the block arrived in the clear, and MUST be
+    `Sealed` if and only if the block arrived sealed, else reject.
+12. **Payload validation** (Section 7.4), for supported operations.
+    A mail that fails payload validation has NOT spent its nonce.
+13. **Replay claim and dispatch** (Section 8). Compute the dedupe key
+    `"<from>:<nonce>"` and claim it in a single atomic check-and-set
+    against the processed set. If it was already present, silently
+    ignore the message: return without replying and without
+    re-executing. Otherwise dispatch. The one exception to "a claim
+    is final" is a handler failure (Section 8.1): the claim is
+    released and an `InternalError` is answered, so the sender can
+    retry the same mail.
 
 An implementation MUST contain every failure of this procedure as a
 rejection: no internal exception type (parser errors, key errors,
@@ -284,12 +362,36 @@ profile:
 ### 8.1 SendMessage (request → TaskResult)
 
 On a valid `SendMessage` block, the receiver executes its skill
-handler on `request.message` and produces a `Task`. The handler's
-result takes one of two forms:
+handler on `request.message` and produces a `Task`.
+
+**Task ids are generated by the receiver** (the server role in A2A),
+never chosen by the sender for a new task:
+
+- If `request.message` has no `taskId`, the receiver MUST generate a
+  fresh task id, use the message's `contextId` (or generate one), and
+  report the id in the `TaskResult` reply.
+- If `request.message.taskId` names a task the receiver already holds
+  **for that sender**, the message is a continuation of that task and
+  is executed against it.
+- If `request.message.taskId` names no task held for that sender, the
+  receiver MUST NOT create a task under that id; it replies `Error`
+  with `TaskNotFoundError` (Section 8.3).
+
+**Idempotency.** `SendMessage` is idempotent on `(sender, messageId)`:
+if a message with the same `messageId` from the same sender was
+already executed, the handler MUST NOT run again — even when the
+re-delivery carries a fresh nonce. The receiver answers with the
+stored task's current state instead.
+
+**Handler failure.** If the handler raises (or returns something that
+cannot be turned into a valid `Task`), the receiver MUST release the
+nonce claim of Section 7 step 13 and reply `Error` with
+`InternalError` (Section 8.3), so the sender can retry the same mail.
+
+The handler's result takes one of two forms:
 
 - **Text result.** The handler returns a string. The task is built as:
-  - `id`: the message's `taskId` (or a fresh UUID if the message has
-    none); `contextId`: the message's `contextId` (or a fresh UUID).
+  - `id`: the task id determined above; `contextId`: likewise.
   - `status.state`: `TASK_STATE_COMPLETED`, with the current UTC time as
     `status.timestamp` (protobuf JSON mapping, RFC 3339).
   - `artifacts`: one artifact named `"result"` containing one text part
@@ -306,6 +408,19 @@ mail whose block has `op: "TaskResult"` and the `Task` under `task`,
 signed as usual. The reply's subject tags carry the same task id and
 context id.
 
+**Waiting states: INPUT_REQUIRED and AUTH_REQUIRED.** A handler MAY
+answer with a task in `TASK_STATE_INPUT_REQUIRED` when it needs more
+input from the requester, or `TASK_STATE_AUTH_REQUIRED` when it needs
+an authorization the requester must obtain first. Neither state is
+terminal. The requester resumes the task by sending a continuation
+`SendMessage` whose `message.taskId` names the task (the continuation
+rule above): for INPUT_REQUIRED the continuation carries the requested
+input; for AUTH_REQUIRED the continuation is sent after the
+authorization has been obtained out of band. This profile defines no
+in-band credential transport: an AUTH_REQUIRED task is never resumed
+by putting credentials or tokens into a message. A waiting task MAY
+also simply be polled with `GetTask` (Section 8.2).
+
 **Profile scope.** The basic interaction pattern of this profile is
 synchronous: one `SendMessage` mail, one `TaskResult` mail. There is
 no streaming and no push notification. A non-terminal task is followed
@@ -314,32 +429,104 @@ a terminal state; how often to poll is a local policy matter.
 
 ### 8.2 GetTask (request → TaskResult | Error)
 
-`request` is `{"id": "<taskId>"}`. The receiver looks the id up in its
-local ledger, **scoped to the requesting peer** (Section 9): a task is
-only ever returned to the peer it belongs to, and an id that exists
-under a different peer is "not found" for this requester:
+`request` is `{"id": "<taskId>"}` with one optional member,
+`historyLength`. The receiver looks the id up in its local ledger,
+**scoped to the requesting peer** (Section 9): a task is only ever
+returned to the peer it belongs to, and an id that exists under a
+different peer is "not found" for this requester:
 
 - Found: reply `TaskResult` with the stored `Task` JSON.
 - Not found: reply `Error` with
-  `{"code": -32002, "message": "TaskNotFoundError"}`.
+  `{"code": -32001, "message": "TaskNotFoundError"}`.
+
+**historyLength.** When `request.historyLength` is present, the
+returned task's `history` MUST be limited to its most recent
+`historyLength` entries (the A2A semantics of the parameter):
+`historyLength: 0` returns an empty history, and a value larger than
+the history returns it whole. Trimming affects only the reply; the
+stored task is never mutated by a query. `historyLength` MUST be a
+non-negative integer; any other value (negative, non-integer, boolean)
+is answered with `Error`
+`{"code": -32602, "message": "InvalidParamsError"}`.
 
 ### 8.3 TaskResult and Error (terminal, no reply)
 
-- On `TaskResult`, the receiver validates `task` (Section 7.4), stores
-  it in its ledger under `task.id`, and sends no reply.
+- On `TaskResult`, the receiver validates `task` (Section 7.4) and
+  applies the **acceptance rule**: the result is taken in only if it
+  answers work the receiver actually has with the sending peer —
+  that is, the task is already held in that peer's ledger scope, or
+  the task's `history` carries a `messageId` that the receiver
+  recorded as sent to that peer when it composed the corresponding
+  `SendMessage` (the outgoing record of Section 9). An accepted
+  result is stored in the ledger under `task.id` in that peer's scope
+  (subject to the monotonic-update rule of Section 9). A result that
+  satisfies neither condition is ignored: it changes no state and,
+  like every `TaskResult`, is sent no reply. (A signature alone does
+  not make a result solicited: any registered peer could otherwise
+  invent tasks in another peer's scope.)
 - On `Error`, the receiver records the `error` object for the caller
   and sends no reply.
-- Error codes defined by this profile: only **-32002**
-  (`TaskNotFoundError`, in the JSON-RPC server-error range). An `error`
-  object has an integer `code` and a string `message`.
+- An `error` object has an integer `code` and a string `message`.
+  Error names and codes are exactly those of A2A v1.0 (A2A §5.4,
+  identical to the JSON-RPC error code map of the official SDK):
+
+  | Code   | Error name |
+  |--------|------------|
+  | -32700 | JSONParseError |
+  | -32600 | InvalidRequestError |
+  | -32601 | MethodNotFoundError |
+  | -32602 | InvalidParamsError |
+  | -32603 | InternalError |
+  | -32001 | TaskNotFoundError |
+  | -32002 | TaskNotCancelableError |
+  | -32003 | PushNotificationNotSupportedError |
+  | -32004 | UnsupportedOperationError |
+  | -32005 | ContentTypeNotSupportedError |
+  | -32006 | InvalidAgentResponseError |
+  | -32007 | ExtendedAgentCardNotConfiguredError |
+  | -32008 | ExtensionSupportRequiredError |
+  | -32009 | VersionNotSupportedError |
+
+  Note in particular that a missing task is **-32001**
+  (`TaskNotFoundError`); -32002 is `TaskNotCancelableError` and MUST
+  NOT be used for a missing task. The errors this profile itself
+  generates are: `TaskNotFoundError` (Sections 8.1, 8.2),
+  `MethodNotFoundError` (Section 8.5), `InvalidParamsError`
+  (Section 8.2), `UnsupportedOperationError` (Section 8.5), and
+  `InternalError` (Section 8.1).
 
 ### 8.4 No error replies for unverifiable mail
 
 A receiver MUST NOT send an `Error` block (or any reply) in response to
 a message that fails any step of Section 7. Such mail may be forged;
 replying would create backscatter and a verification oracle. The only
-`Error` a receiver generates is the `GetTask` not-found reply of
-Section 8.2, which is sent only after full verification.
+`Error` replies a receiver generates are those of Sections 8.1, 8.2
+and 8.5, each sent only after full verification.
+
+### 8.5 Unsupported operations
+
+This profile supports exactly the operations of Section 4:
+`SendMessage`, `GetTask`, `TaskResult`, `Error`. The following A2A
+features are **not supported**: `CancelTask`, `ListTasks`,
+`SubscribeToTask` (streaming), and task push notifications.
+
+**The returnImmediately send option.** Mail is inherently
+asynchronous, and this profile's `SendMessage` always produces its
+answer as a `TaskResult` mail when the handler returns, so
+`configuration.returnImmediately` set to `true`, or absent, is simply
+the normal flow. A `SendMessage` whose configuration **explicitly**
+sets `returnImmediately` to `false` asks for the blocking form — the
+caller waits for a terminal state before any response — which a
+store-and-forward binding cannot provide. Such a request MUST NOT be
+executed; it is answered with an `Error` block carrying
+`{"code": -32004, "message": "UnsupportedOperationError"}` (after the
+nonce claim of Section 7 step 13).
+
+A fully verified mail whose `op` names an unsupported operation MUST
+be answered with an `Error` block carrying
+`{"code": -32601, "message": "MethodNotFoundError"}` (after the nonce
+claim of Section 7 step 13, so a duplicate delivery is not answered
+twice).
 
 ## 9. Replay protection and the ledger
 
@@ -349,28 +536,69 @@ Section 8.2, which is sent only after full verification.
 - The receiver keeps a persistent **processed set** of
   `"<from>:<nonce>"` keys. A block whose key is already present is a
   duplicate delivery or a replay: it MUST be ignored silently and MUST
-  NOT be executed again (Section 7, step 10).
+  NOT be executed again (Section 7, step 13). The check and the
+  insertion MUST be a single atomic check-and-set: two concurrent
+  receivers must not both pass the check for the same key. The single
+  exception is the handler-failure release of Section 8.1.
 - **Retention.** Each processed entry carries the time it was recorded.
   Entries are retained for **30 days** and MAY be pruned on write once
   older than that; replay protection is guaranteed within the retention
   window. (Senders never reuse a nonce — it is a fresh UUID per block —
   so a pruned entry can only matter for a replay delayed by more than
-  the retention window, which the signed `to`/`from` binding and the
-  30-day window together make a deliberate, bounded trade-off.) This
-  profile does **not** derive freshness from `sentAt` or mail headers.
+  the retention window, which the signed `to`/`from` binding, the
+  retention window, and the matching 30-day `sentAt` freshness window
+  of Section 7 step 10 together make a deliberate, bounded trade-off.)
 - The same store holds the **task ledger**: a map from
   **`(peer agent id, task id)`** to the task's canonical A2A JSON, so
   two peers can never read or overwrite each other's tasks. This
   ledger — not the mailbox — is the agent's record of tasks, and it is
   what `GetTask` answers from (scoped to the requester, Section 8.2).
-- The reference implementation stores both in one JSON document
-  (`{"tasks": {...}, "processed": {...}}`). Every mutation reloads and
-  rewrites the file under an advisory file lock, via a temporary file
-  + fsync + rename + directory fsync, so concurrent writers and power
-  loss do not silently corrupt it. (Entries written by 0.1.0-alpha.1 under
-  a bare task id, and processed entries without timestamps, remain
-  readable/kept as a migration fallback.) The storage format is an
-  implementation detail; the semantics above are normative.
+  There is no unscoped fallback: a task stored under one peer is
+  invisible to every other peer.
+- **Monotonic task updates.** A stored task's status never moves
+  backwards. An update whose `status.timestamp` is older than the
+  stored one MUST be dropped, and a task that has reached a terminal
+  state (`TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`,
+  `TASK_STATE_CANCELED`, `TASK_STATE_REJECTED`) MUST NOT be overwritten
+  by a different or non-terminal state. (Mail is store-and-forward, so
+  an old `WORKING` result can legitimately arrive after the
+  `COMPLETED` one; the ledger, not arrival order, decides.)
+- The store also holds the **message index** behind Section 8.1's
+  idempotency: a map from `(peer agent id, messageId)` to the task id
+  the message produced.
+- The store also holds the **outgoing record** behind Section 8.3's
+  acceptance rule: when an agent composes a `SendMessage`, it records
+  `(destination peer, messageId)` (with the task id, once known). A
+  `TaskResult` is accepted only against this record or against a task
+  already held in the sender's scope.
+- **Delivery and crash semantics (at-most-once per mail, recovery by
+  messageId).** The nonce claim of Section 7 step 13 is committed
+  before dispatch, so one *mail* is dispatched at most once: if the
+  process dies after the claim, a re-delivery of that same mail
+  (same nonce) is silently ignored. That is not the end of the
+  protocol, because the sender recovers by re-sending the same
+  *message* — the same `messageId` under a **fresh nonce**:
+  - If the task produced by that message was committed to the ledger,
+    the re-send is answered idempotently with the stored task and the
+    handler MUST NOT run again. This holds even when the message
+    index itself was never written (the crash fell between the task
+    write and the index write): the receiver finds the committed task
+    by the `messageId` in its history and rebuilds the index.
+  - If no task was committed, the re-send executes the message (for
+    the first time, as far as the ledger is concerned).
+  In other words, the claim makes each mail at-most-once, the
+  messageId makes the *operation* idempotent once its result is
+  committed, and a crash in between is healed by exactly one
+  fresh-nonce re-send. A handler whose effects live outside the
+  ledger (an external side effect performed before the task commit)
+  is outside this guarantee, as in any at-least-once system.
+- The reference implementation stores all of this in one JSON document
+  (`{"tasks": {...}, "processed": {...}, "messages": {...}}`). Every
+  mutation reloads and rewrites the file under an advisory file lock,
+  via a temporary file + fsync + rename + directory fsync, so
+  concurrent writers and power loss do not silently corrupt it. The
+  storage format is an implementation detail; the semantics above are
+  normative.
 
 ## 10. Sealed form (optional encryption)
 
@@ -387,7 +615,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "0.1.0-alpha.2", "sealed": "<base64>"}
+  {"binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding", "version": "0.1.0-alpha.3", "sealed": "<base64>"}
   ```
 
 - The subject `op` tag is `Sealed`; the `task` and `ctx` tags still
@@ -400,6 +628,11 @@ A sender MAY seal a block to the recipient:
   (Section 7, step 3). After opening, the inner block goes through the
   full verification procedure, including signature verification: sealing
   provides confidentiality, never a substitute for the signature.
+- **Replies to a sealed request are sealed.** When a receiver answers
+  a request that arrived sealed (a `TaskResult` or `Error` reply), the
+  reply block MUST itself be sealed to the original sender's box key,
+  and its subject `op` tag is `Sealed`. Answering a sealed request in
+  the clear would leak exactly the content the sender chose to hide.
 
 ## 11. Peer registry and key exchange
 
@@ -418,23 +651,54 @@ TEST ONLY keys).
 
 ## 12. Versioning
 
-- The profile version appears in two coupled places, which MUST move
-  together: the block field `binding: "0.1.0-alpha.2"` and the subject
-  marker `#a2a:v0.1.0-alpha.2`.
-- A receiver MUST reject any block whose `binding` value it does not
-  recognise (Section 7, step 4). There is no negotiation.
-- Any incompatible change — to the block schema, the canonicalization
-  (Section 5), the signature rules (Section 6), or the sealed form
-  (Section 10) — requires a new profile version (`a2a-mail/3`,
-  `#a2a:v3`, …). Compatible additions use the extension rule of
+- **One version number, single source of truth.** The profile version
+  and the reference package version are the *same* number. It appears
+  in three coupled places, which MUST move together: the block field
+  `version: "<version>"`, the subject marker `#a2a:v<version>`, and
+  the package `version` in `pyproject.toml`. The block's `binding`
+  field is the profile URI of Section 4: it identifies the profile,
+  carries no version, and does not change between versions. The
+  current version is **0.1.0-alpha.3**.
+- A receiver MUST reject any block whose `binding` or `version` value
+  it does not recognise (Section 7, step 4). There is no negotiation.
+- While the version is **0.x**, the profile is pre-release: an
+  incompatible change — to the block schema, the canonicalization
+  (Section 5), the signature rules (Section 6), the operation
+  semantics (Section 8), or the sealed form (Section 10) — advances
+  the release candidate (`0.1.0-alpha.3`, …) or the minor version
+  (`0.1.0`, …). Compatible additions use the extension rule of
   Section 4 (extra block fields are signed and ignored by receivers
   that do not understand them).
-- **0.1.0-alpha.2 is incompatible with 0.1.0-alpha.1.** Changes in v2: the
-  `to` field is REQUIRED and enforced (Section 7, step 8); a missing
-  or empty `nonce` is rejected (step 9); the sealed summary carries no
-  plaintext (Section 10); block extraction follows the robust rule of
-  Section 3.2; the ledger is peer-scoped with a 30-day nonce retention
-  (Section 9). v1 blocks are rejected at step 4.
+- When interoperability between independent implementations is
+  demonstrated stable, the version becomes **1.0.0** — profile and
+  package together, in one step.
+- **Earlier iterations are incompatible.** The integer-versioned
+  profiles `0.1.0-alpha.1` and `0.1.0-alpha.2` were earlier pre-release
+  iterations of this profile; their blocks are rejected at step 4.
+  Changes in 0.1.0-alpha.3 relative to `0.1.0-alpha.2`: error codes and names
+  follow A2A §5.4 exactly (a missing task is -32001, not -32002);
+  task ids are receiver-generated (a client-chosen id for a new task
+  is answered with `TaskNotFoundError`); `SendMessage` is idempotent
+  on `(sender, messageId)`; `sentAt` is required and freshness-checked
+  (30-day window); replies to sealed requests are sealed; the nonce
+  claim is an atomic check-and-set and is released on handler failure
+  (answered with -32603); task updates are monotonic (terminal states
+  are final); unsupported operations are answered with -32601; mail
+  size limits and multipart/text-plain extraction are specified
+  (Section 3.3); the ledger has no unscoped fallback. Further changes
+  in 0.1.0-alpha.3 relative to 0.1.0-alpha.2: the signature canonicalization
+  is JCS (RFC 8785), with strict block parsing (duplicate keys and
+  non-JSON constants rejected); the `binding` field is the profile
+  URI and the version moves to its own `version` field; `GetTask`
+  honours `historyLength` (invalid values answered with -32602);
+  `TaskResult` acceptance requires a recorded outgoing request or an
+  already-held task (Section 8.3); the ledger API no longer offers
+  unscoped task keys at all; the crash/at-most-once semantics are
+  specified (Section 9); the mail-level rules for Message-ID,
+  threading headers, Content-Transfer-Encoding, and charset are
+  normative (Section 3.3); an explicit `returnImmediately: false` is
+  answered with -32004 (Section 8.5); and the INPUT_REQUIRED /
+  AUTH_REQUIRED waiting-state semantics are defined (Section 8.1).
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.
@@ -444,10 +708,12 @@ TEST ONLY keys).
 - **Forged mail.** Mail `From:` headers are not authenticated by this
   profile and MUST NOT be trusted. Identity is `block.from` *plus* a
   valid signature by the registered key for that id, nothing else.
-- **Replay.** Covered by the nonce + processed set (Section 9). The
+- **Replay.** Covered by the nonce + processed set (Section 9) and
+  the signed `sentAt` freshness window (Section 7, step 10). The
   processed set MUST be persistent; keeping it only in memory would
   reopen replay across restarts. Entries are retained 30 days
-  (Section 9); that window is the replay-protection horizon.
+  (Section 9) and mail older than 30 days is rejected outright; that
+  window is the replay-protection horizon.
 - **Forwarding / misdelivery.** The signed `to` field binds a block
   to its intended recipient. A copy forwarded (or misdelivered) to a
   different agent is rejected even if that agent trusts the sender,
@@ -455,9 +721,14 @@ TEST ONLY keys).
 - **Confidentiality.** Plain blocks are readable by any mail relay or
   mailbox that handles the mail. Use the sealed form (Section 10) when
   the content requires it. Sealing does not hide the subject tags.
-- **Denial of service.** Verification is cheap (one Ed25519 verify) and
-  precedes any payload parsing or execution; unverifiable mail costs
-  the receiver nothing but the check.
+- **Denial of service.** The expensive steps are ordered so that
+  unverifiable mail is cheap to drop: envelope extraction, strict
+  JSON parsing of the block, and (for sealed mail) decryption come
+  first, then the Ed25519 signature check, and only after a valid
+  signature does the receiver validate the A2A payload against the
+  schema or execute anything. Unverifiable mail costs the receiver
+  nothing but parsing, one decryption attempt at most, and one
+  signature check.
 - **Key compromise.** A compromised signing key is a compromised
   identity: the operator removes the peer entry (or replaces the key
   via a fresh out-of-band exchange). This profile has no in-band key
