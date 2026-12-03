@@ -1,0 +1,55 @@
+From: bob@example.com
+To: alice@example.com
+Subject: #a2a:v0.1.0-alpha.1 #op:TaskResult
+ #task:c9446f7f-67ee-41f1-8ff5-e7f393102d02
+ #ctx:5c5c1d29-a26d-4025-a333-a07f14ce8e63
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A TaskResult from bob: task c9446f7f-67ee-41f1-8ff5-e7f393102d02 completed.
+echo: hello from the test vectors
+
+---A2A-JSON---
+{
+  "binding": "0.1.0-alpha.1",
+  "op": "TaskResult",
+  "from": "bob",
+  "nonce": "93704504-c64f-4274-966e-06b6f5520780",
+  "sentAt": "2026-12-03T15:33:38.186163+00:00",
+  "task": {
+    "id": "c9446f7f-67ee-41f1-8ff5-e7f393102d02",
+    "contextId": "5c5c1d29-a26d-4025-a333-a07f14ce8e63",
+    "status": {
+      "state": "TASK_STATE_COMPLETED",
+      "timestamp": "2026-12-03T15:33:38.182966Z"
+    },
+    "artifacts": [
+      {
+        "artifactId": "b16c0fa4-90cf-4b2c-a4f2-8d8bbbe1690f",
+        "name": "result",
+        "parts": [
+          {
+            "text": "echo: hello from the test vectors"
+          }
+        ]
+      }
+    ],
+    "history": [
+      {
+        "messageId": "e37c15d7-7876-4859-a528-1fa3fccbdabb",
+        "contextId": "5c5c1d29-a26d-4025-a333-a07f14ce8e63",
+        "taskId": "c9446f7f-67ee-41f1-8ff5-e7f393102d02",
+        "role": "ROLE_USER",
+        "parts": [
+          {
+            "text": "hello from the test vectors"
+          }
+        ]
+      }
+    ]
+  },
+  "sig": "+oWKdVvPpQlnrWev5pa3CivZtWZNqjmp4Ul3NfVdv/RQUFpIWeqMBksL9wWLPnuhUyK=
+HcqcnQbZcvFJoC/DgBg=3D=3D"
+}
+---END A2A---

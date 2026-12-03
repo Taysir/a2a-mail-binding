@@ -1,0 +1,32 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage #task:t-v03 #ctx:c-v03
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+old dialect
+
+---A2A-JSON---
+{
+  "binding": "0.1.0-alpha.1",
+  "op": "SendMessage",
+  "from": "alice",
+  "nonce": "vector-v03-dialect-1",
+  "sentAt": "2026-12-04T00:00:00+00:00",
+  "request": {
+    "message": {
+      "messageId": "m-v03",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "old dialect"
+        }
+      ]
+    }
+  },
+  "sig": "aajcaWGO0GT4AZnFoRnua712wC//LbOpMvIHRSuF2VKcnVEotdDHy58ZdhZAYi+SI93=
+8QUdc0Dj++UCRSjYdDQ=3D=3D"
+}
+---END A2A---

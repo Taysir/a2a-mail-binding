@@ -1,0 +1,36 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage
+ #task:5ecbf842-8803-444f-8de1-4211ce78f7fe
+ #ctx:a78f8e72-0e0a-46a6-9326-60925448a6b6
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A SendMessage from alice (task 5ecbf842-8803-444f-8de1-4211ce78f7fe).
+tampered text
+
+---A2A-JSON---
+{
+  "binding": "0.1.0-alpha.1",
+  "op": "SendMessage",
+  "from": "alice",
+  "nonce": "83d442ca-e60a-4389-a50d-6c1e78a7ca59",
+  "sentAt": "2026-12-03T15:33:38.188451+00:00",
+  "request": {
+    "message": {
+      "messageId": "378fe69c-8c2b-403f-b2a1-c90d3f7793a4",
+      "contextId": "a78f8e72-0e0a-46a6-9326-60925448a6b6",
+      "taskId": "5ecbf842-8803-444f-8de1-4211ce78f7fe",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "tampered text"
+        }
+      ]
+    }
+  },
+  "sig": "hJuTm9kzR29T9DGDrY7lLzCprvVdl1gvBkxIAYWa73cHd/3xVIsaUtLT8Kdx2EjUVwX=
+S0/i1npCdbxGyrzhgBw=3D=3D"
+}
+---END A2A---

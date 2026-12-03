@@ -1,0 +1,27 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.1 #op:Sealed
+ #task:a272f1d5-b259-4f04-8ff7-c62068038336
+ #ctx:e82e77b9-244e-450f-9aca-da0606964514
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A SendMessage from alice (task a272f1d5-b259-4f04-8ff7-c62068038336).
+sealed hello from the test vectors
+
+---A2A-JSON---
+{
+  "binding": "0.1.0-alpha.1",
+  "sealed": "4f1eIs9JnRICHk08pEzt3VMVTMShLfwTvVhiPzCD9FCTSmAPiUZjxxuwNEwS2xe1=
+EJcVEfW8N7aLaYqQzj9NKVlHLnzSIxRYh4eX3DEuGeWKnhaNwZ8jwjh0VNhIxWSdbbBLm1ox5M0Mw=
+tcSvuGoBHm13KZbj+ZRAvJ52uPkXOCMv8VvI3WpsRibh31DtVBvb0cMekxhRtwbTs87v1aRcIN6pF=
+H6ZUY4yoCdmRhm5vPXksDuJL2sjNYav2zcQt+MHxMtcD2jmA6ljxo0e1tuKjYFztmjeTbS+3Z1rxp=
+b9a6jmu2YhJYpG39V8fItRz5qB48uS1/FOC2KwoS/jUkUmceQ1sQEu7QkxJ/PNR1bBMr+IT45D0V6=
+2xas8zrFLiHPUUaHMy9GtmJ5L5PR4R97CUuXEOPzgYx/iLWWttNNbAHJjRtSMQurr+LDWdtZUdoaE=
+oyMLYCu0zOJFRwW5dNoU6JepFnd8m9IH3JKNzUfnlhdt0412DRQjblvp5Ou74BPeoDVv+mF9xh/Yv=
+BNT9Tcaes0G/EOGzCLEYi+0QYLE2ax7IjDGus3wQpGXWUqjcql1r7lef+GSdzjUdVVKJO6fXZ+M8O=
+FF1D9taQKa0Cgm/SfanrmY1qwr3jfZmOd5G5cLFWf+XTeT9Sdpv4ATzYhfE8mmRRygBnMQ40UqbgV=
+2Z4njrnkWXr6tVGAy+yJZW+a1vtuWA16isjpEeE7d3hIYSwz"
+}
+---END A2A---

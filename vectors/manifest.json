@@ -1,0 +1,85 @@
+{
+  "profile": "0.1.0-alpha.1",
+  "warning": "TEST ONLY keys (see keys.json). The .eml files are inputs produced by the reference implementation; expected outcomes are what a conforming receiver must produce when the cases are delivered in the listed order to fresh agents whose peer registries contain the alice/bob test keys.",
+  "keys": "keys.json",
+  "cases": [
+    {
+      "id": "01-send-message-ok",
+      "file": "01-send-message-ok.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reply",
+        "reply_op": "TaskResult"
+      },
+      "description": "Valid signed SendMessage. Receiver accepts, executes the echo handler, replies TaskResult."
+    },
+    {
+      "id": "02-task-result-ok",
+      "file": "02-task-result-ok.eml",
+      "deliver_to": "alice",
+      "expected": {
+        "outcome": "none"
+      },
+      "description": "Valid signed TaskResult (the reply to case 01). Receiver records the task, sends no reply."
+    },
+    {
+      "id": "03-tampered-signature",
+      "file": "03-tampered-signature.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reject",
+        "error_contains": "signature"
+      },
+      "description": "Body text altered after signing. Signature verification fails; receiver rejects and does not execute."
+    },
+    {
+      "id": "04-unknown-signer",
+      "file": "04-unknown-signer.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reject",
+        "error_contains": "unknown signer"
+      },
+      "description": "Correctly signed, but the sender (mallory) is not in the receiver's peer registry. Rejected."
+    },
+    {
+      "id": "05-v03-dialect",
+      "file": "05-v03-dialect.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reject",
+        "error_contains": "kind"
+      },
+      "description": "Signature is valid, but the payload uses the A2A v0.3 dialect (Part {\"kind\": \"text\"}). The v1.0 payload parser rejects it."
+    },
+    {
+      "id": "06-missing-message-id",
+      "file": "06-missing-message-id.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reject",
+        "error_contains": "messageId"
+      },
+      "description": "Signature is valid and the payload parses, but Message.messageId is absent. The application-level check rejects it."
+    },
+    {
+      "id": "07-sealed-send-message-ok",
+      "file": "07-sealed-send-message-ok.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "reply",
+        "reply_op": "TaskResult"
+      },
+      "description": "Sealed (X25519 sealed box) SendMessage. Receiver unseals, verifies the inner signature, executes, replies TaskResult in the clear."
+    },
+    {
+      "id": "08-replay-of-01",
+      "file": "01-send-message-ok.eml",
+      "deliver_to": "bob",
+      "expected": {
+        "outcome": "none"
+      },
+      "description": "Exact re-delivery of case 01 after it was processed. The nonce is already in the processed set: silently ignored, handler does NOT run again, no reply."
+    }
+  ]
+}

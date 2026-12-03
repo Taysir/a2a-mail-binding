@@ -1,0 +1,23 @@
+{
+ "warning": "TEST ONLY \u2014 these keys were generated solely for the a2a-mail test vectors, from fixed published seeds. They protect nothing and must never be used operationally.",
+ "agents": {
+  "alice": {
+   "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIHNpZ24jIyM=",
+   "sign_verify": "eJb1ceDYz3D1hXeJ4OHzsf1qOW7Z2tdRBW3oKpdbOpk=",
+   "box_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIGJveCMjIyM=",
+   "box_public": "Lu9SdNuwg/2IeXVHKL0hsSa304ZtlqtmTv+8aXbWjTA="
+  },
+  "bob": {
+   "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIGJvYiBzaWduIyMjIyM=",
+   "sign_verify": "sVzas5/GrQT7lhl0tRN85b5nozOFkCskdyjNdL1FuIM=",
+   "box_private": "YTJhLW1haWwgVEVTVCBPTkxZIGJvYiBib3gjIyMjIyM=",
+   "box_public": "W2eGCSm6pJ7x9767CQG50hxNOdMei/qZO3BlBJBrKSA="
+  },
+  "mallory": {
+   "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIG1hbGxvcnkgc2lnIyM=",
+   "sign_verify": "U/8QwSaq8S+0mbjaLwDOSGS3iuGO2pn2hd6L5gOSKy0=",
+   "box_private": "YTJhLW1haWwgVEVTVCBPTkxZIG1hbGxvcnkgYm94IyM=",
+   "box_public": "FVmBJzNVr9m4EPdRmJvqMHeUBvPtrMukD4NwrYOsJxc="
+  }
+ }
+}

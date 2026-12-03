@@ -1,0 +1,30 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage #task:t-noid #ctx:c-noid
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+no id
+
+---A2A-JSON---
+{
+  "binding": "0.1.0-alpha.1",
+  "op": "SendMessage",
+  "from": "alice",
+  "nonce": "vector-missing-message-id-1",
+  "sentAt": "2026-12-04T00:00:00+00:00",
+  "request": {
+    "message": {
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "no id"
+        }
+      ]
+    }
+  },
+  "sig": "+hh/aiv6NoBroNFsW2MZQQIAuUi/HY0eQMThEXnlMSgWoZxKUhZJZjdkydISKdvB4Y0=
+B2YMMvYLHkdGDXQ4xDA=3D=3D"
+}
+---END A2A---
