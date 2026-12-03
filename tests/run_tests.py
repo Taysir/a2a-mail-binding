@@ -698,6 +698,49 @@ def t_input_required_resume():
     assert task2["status"]["state"] == "TASK_STATE_COMPLETED"
 
 
+def t_auth_required_resume():
+    # AUTH_REQUIRED counterpart to the INPUT_REQUIRED round trip: the
+    # handler parks the task pending an out-of-band authorization, the
+    # state is stored and returned, and a continuation completes it.
+    # The continuation carries no credential or token (SPEC 8.1).
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def handler(msg):
+        from a2a_mail import codec
+        if codec.message_text(msg) == "start authorization":
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            return at.Task(status=at.TaskStatus(
+                state=at.TaskState.TASK_STATE_AUTH_REQUIRED, timestamp=ts),
+                history=[msg])
+        return "authorization confirmed out of band; resumed"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "start authorization")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task = envelope.parse_body(r1[1])["task"]
+    assert task["status"]["state"] == "TASK_STATE_AUTH_REQUIRED", task["status"]
+    assert a.receive(*r1) is None  # solicited result: recorded
+
+    # The waiting state is held in the receiver's ledger and can be polled.
+    s_poll, body_poll = a.compose_get_task("bob", task["id"])
+    r_poll = b.receive(s_poll, body_poll)
+    assert r_poll and "#op:TaskResult" in r_poll[0]
+    polled = envelope.parse_body(r_poll[1])["task"]
+    assert polled["id"] == task["id"]
+    assert polled["status"]["state"] == "TASK_STATE_AUTH_REQUIRED"
+
+    s2, body2 = a.compose_send_message(
+        "bob", "authorization completed out of band", task_id=task["id"])
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    task2 = envelope.parse_body(r2[1])["task"]
+    assert task2["id"] == task["id"]
+    assert task2["status"]["state"] == "TASK_STATE_COMPLETED"
+
+
 def t_crash_recovery_semantics():
     # alpha.3 #7: recovery after a crash is by (messageId, fresh nonce).
     # A committed task is re-answered even if the message index was
@@ -791,6 +834,7 @@ if __name__ == "__main__":
     check("ledger peer argument is required", t_ledger_peer_is_required)
     check("returnImmediately=false -> -32004", t_return_immediately_false_unsupported)
     check("INPUT_REQUIRED task resumed by continuation", t_input_required_resume)
+    check("AUTH_REQUIRED task resumed by continuation", t_auth_required_resume)
     check("crash recovery by messageId with fresh nonce", t_crash_recovery_semantics)
     check("MIME base64 CTE without charset", t_mime_base64_without_charset)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
