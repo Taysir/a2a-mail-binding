@@ -1,32 +1,33 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:TaskResult
- #task:c9446f7f-67ee-41f1-8ff5-e7f393102d02
- #ctx:5c5c1d29-a26d-4025-a333-a07f14ce8e63
+Subject: #a2a:v0.1.0-alpha.2 #op:TaskResult
+ #task:1826a115-1bb4-43f2-8c77-b085838758c4
+ #ctx:c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A TaskResult from bob: task c9446f7f-67ee-41f1-8ff5-e7f393102d02 completed.
-echo: hello from the test vectors
+A2A TaskResult from bob: task 1826a115-1bb4-43f2-8c77-b085838758c4 state TASK=
+_STATE_COMPLETED.
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "TaskResult",
   "from": "bob",
-  "nonce": "93704504-c64f-4274-966e-06b6f5520780",
-  "sentAt": "2026-12-03T15:33:38.186163+00:00",
+  "to": "alice",
+  "nonce": "ecb9e303-0c58-4643-a263-12e74e5cdc95",
+  "sentAt": "2026-12-03T16:33:13.841537+00:00",
   "task": {
-    "id": "c9446f7f-67ee-41f1-8ff5-e7f393102d02",
-    "contextId": "5c5c1d29-a26d-4025-a333-a07f14ce8e63",
+    "id": "1826a115-1bb4-43f2-8c77-b085838758c4",
+    "contextId": "c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-03T15:33:38.182966Z"
+      "timestamp": "2026-12-03T16:33:13.837693Z"
     },
     "artifacts": [
       {
-        "artifactId": "b16c0fa4-90cf-4b2c-a4f2-8d8bbbe1690f",
+        "artifactId": "dc80919f-bb9f-4007-8289-d07de3741459",
         "name": "result",
         "parts": [
           {
@@ -37,9 +38,9 @@ echo: hello from the test vectors
     ],
     "history": [
       {
-        "messageId": "e37c15d7-7876-4859-a528-1fa3fccbdabb",
-        "contextId": "5c5c1d29-a26d-4025-a333-a07f14ce8e63",
-        "taskId": "c9446f7f-67ee-41f1-8ff5-e7f393102d02",
+        "messageId": "3e9ada2c-81b0-4caa-89d3-01c78bb292d5",
+        "contextId": "c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3",
+        "taskId": "1826a115-1bb4-43f2-8c77-b085838758c4",
         "role": "ROLE_USER",
         "parts": [
           {
@@ -49,7 +50,7 @@ echo: hello from the test vectors
       }
     ]
   },
-  "sig": "+oWKdVvPpQlnrWev5pa3CivZtWZNqjmp4Ul3NfVdv/RQUFpIWeqMBksL9wWLPnuhUyK=
-HcqcnQbZcvFJoC/DgBg=3D=3D"
+  "sig": "hFiR8uCO17IkUeOIgfD1SafGegELJlUZPHlA4ZLlnPt50S0GRFsKuZiBHmyLiXr1n+V=
+PzdBU6wk8Qocosl2vBA=3D=3D"
 }
 ---END A2A---

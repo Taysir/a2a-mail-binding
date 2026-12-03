@@ -32,11 +32,14 @@ def sign(private_b64: str, data: bytes) -> str:
 
 
 def verify(verify_b64: str, data: bytes, signature_b64: str) -> bool:
-    vk = VerifyKey(_raw(verify_b64))
+    """True only for a valid signature. Any malformed key or signature
+    material (bad base64, wrong length, ...) is simply 'not verified':
+    verification must never raise into the receive pipeline."""
     try:
+        vk = VerifyKey(_raw(verify_b64))
         vk.verify(data, _raw(signature_b64))
         return True
-    except BadSignatureError:
+    except Exception:
         return False
 
 

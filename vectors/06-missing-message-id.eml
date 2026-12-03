@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage #task:t-noid #ctx:c-noid
+Subject: #a2a:v0.1.0-alpha.2 #op:SendMessage #task:t-vec-06 #ctx:c-vec-06
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
@@ -9,10 +9,11 @@ no id
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "SendMessage",
   "from": "alice",
-  "nonce": "vector-missing-message-id-1",
+  "to": "bob",
+  "nonce": "vector-nonce-06",
   "sentAt": "2026-12-04T00:00:00+00:00",
   "request": {
     "message": {
@@ -24,7 +25,7 @@ no id
       ]
     }
   },
-  "sig": "+hh/aiv6NoBroNFsW2MZQQIAuUi/HY0eQMThEXnlMSgWoZxKUhZJZjdkydISKdvB4Y0=
-B2YMMvYLHkdGDXQ4xDA=3D=3D"
+  "sig": "9ZwHwTF2OTu07qmEJ/nbBPL55LlcwTsa25Aq4FH2nX1I9tB5FpjyBcVgNrV0RQhP1vN=
+TZGmti56prZ2zTybsAA=3D=3D"
 }
 ---END A2A---

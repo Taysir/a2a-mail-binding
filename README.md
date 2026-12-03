@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.1 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.2 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.1 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.2 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`.
 
@@ -34,9 +34,10 @@ The block (the signature covers the canonical JSON of the whole block
 without `sig`):
 ```json
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
+  "to": "<agent-id>",
   "nonce": "<uuid>",
   "sentAt": "<ISO-8601 UTC>",
   "request": { "...": "canonical JSON of SendMessageRequest / for GetTask, {\"id\": taskId}" },
@@ -45,9 +46,14 @@ without `sig`):
   "sig": "<base64 Ed25519>"
 }
 ```
+`to` is covered by the signature, and the receiver rejects a block not
+addressed to itself (preventing acceptance of forwarded or misdelivered
+mail).
 Sealed form: the whole block is sealed with the recipient's X25519
-public key and only `{"binding": "0.1.0-alpha.1", "sealed": "<base64>"}`
+public key and only `{"binding": "0.1.0-alpha.2", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
+When sealed, the human-readable summary contains no plaintext such as
+the task body (it sits outside the seal).
 
 ## Implementation (src/a2a_mail/)
 
@@ -59,19 +65,34 @@ is carried. The subject op is `Sealed`.
   (PyNaCl)
 - `envelope.py` — building and extracting subject tags and body blocks
 - `ledger.py` — the task ledger (a JSON file) and the record of
-  processed nonces (replay prevention)
+  processed nonces (replay prevention). Tasks are kept keyed by
+  (peer, taskId), and GetTask looks up only within the requesting
+  peer's scope. Nonce records carry timestamps with a 30-day retention
+  and are pruned on save. Writes use a file lock + fsync + rename, so
+  they survive concurrency and power loss
 - `binding.py` — `MailAgent`: compose (generating SendMessage / GetTask
-  mail) and receive (verify → deduplicate → process → generate the
-  reply mail). Task handling is a replaceable handler; the default is
-  an echo handler
+  mail, with optional In-Reply-To / References) and receive (verify →
+  deduplicate → process → generate the reply mail). Every exception in
+  the receive pipeline is wrapped in `BindingError` before being
+  returned. Task handling is a replaceable handler; the default is an
+  echo handler. A handler may also return a complete Task instead of a
+  string, in which case it is kept and returned in a non-terminal state
+  (such as WORKING), and the requester follows it by polling with
+  GetTask
 
 ## Verification
 
-- `tests/run_tests.py` — all 8 items pass (2026-12-04): round trip,
-  rejection of a tampered signature, rejection of an unknown signer,
-  rejection of the v0.3 dialect, rejection of a missing messageId,
-  prevention of double execution on replay, sealed round trip, and an
-  Error reply to an unknown task
+- `tests/run_tests.py` — all 16 items pass (2026-12-04, after the
+  0.1.0-alpha.2 fixes): round trip, rejection of a tampered signature,
+  rejection of an unknown signer, rejection of the v0.3 dialect,
+  rejection of a missing messageId, prevention of double execution on
+  replay, sealed round trip (including no plaintext leaking into the
+  summary), an Error reply to an unknown task, rejection of a wrong
+  recipient, rejection of a missing or empty nonce, broken input never
+  leaking anything other than BindingError, round trip of a body
+  containing the delimiter string, the ledger's peer scoping, a handler
+  reply with a non-terminal Task, threading headers, and pruning of
+  expired nonce records
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
   through the whole flow (SendMessage → TaskResult → ledger record →
   GetTask). No mail server is used
@@ -90,6 +111,29 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.2 (2026-12-04, fixes from Bob's review)
+
+`0.1.0-alpha.2` is **not compatible** with `0.1.0-alpha.1` (the version
+was raised under the versioning rules of SPEC §12). Blocks of the
+earlier version are rejected by this version's receiver. Main changes:
+
+- The recipient `to` was added to what the signature covers, and the
+  receiver verifies the block is addressed to itself (preventing
+  acceptance of forwarded or misdelivered mail)
+- A missing or empty nonce is rejected
+- When sealed, the summary field carries no plaintext (and an
+  assertion in a test that had always passed was corrected)
+- Every exception in the receive pipeline is wrapped in `BindingError`
+  (a broken input cannot crash the receive loop)
+- Body parsing was hardened (it no longer breaks when the delimiter
+  string appears in the summary or in a JSON string value)
+- The ledger was keyed by peer scope, nonce records gained timestamps
+  and a 30-day retention, and writes gained a file lock and fsync
+- compose and replies can now specify In-Reply-To / References
+- A handler can return a complete Task, and non-terminal states plus
+  GetTask polling were written into the SPEC as part of the profile's
+  scope
 
 ## What the distribution contains (finalized 2026-12-04)
 

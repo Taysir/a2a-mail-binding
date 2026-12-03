@@ -1,27 +1,28 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage
- #task:c9446f7f-67ee-41f1-8ff5-e7f393102d02
- #ctx:5c5c1d29-a26d-4025-a333-a07f14ce8e63
+Subject: #a2a:v0.1.0-alpha.2 #op:SendMessage
+ #task:1826a115-1bb4-43f2-8c77-b085838758c4
+ #ctx:c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from alice (task c9446f7f-67ee-41f1-8ff5-e7f393102d02).
+A2A SendMessage from alice (task 1826a115-1bb4-43f2-8c77-b085838758c4).
 hello from the test vectors
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "SendMessage",
   "from": "alice",
-  "nonce": "a82d7030-7924-4990-aa5b-43b5fa2c526c",
-  "sentAt": "2026-12-03T15:33:38.171571+00:00",
+  "to": "bob",
+  "nonce": "0887e8b0-b8ca-42f8-b2af-1eee39a9ddc5",
+  "sentAt": "2026-12-03T16:33:13.831848+00:00",
   "request": {
     "message": {
-      "messageId": "e37c15d7-7876-4859-a528-1fa3fccbdabb",
-      "contextId": "5c5c1d29-a26d-4025-a333-a07f14ce8e63",
-      "taskId": "c9446f7f-67ee-41f1-8ff5-e7f393102d02",
+      "messageId": "3e9ada2c-81b0-4caa-89d3-01c78bb292d5",
+      "contextId": "c1d48e0e-a3b7-4ae4-afb5-9a65eed3bfd3",
+      "taskId": "1826a115-1bb4-43f2-8c77-b085838758c4",
       "role": "ROLE_USER",
       "parts": [
         {
@@ -30,7 +31,7 @@ hello from the test vectors
       ]
     }
   },
-  "sig": "u7zduKU77hLXH56YRtIemD9hEGUNSKhV015DMizVAZeLmLqGOAE6zxgB6SalDNIC+PB=
-ZkbKv72AxGBpgjOgbDA=3D=3D"
+  "sig": "O7Z5D03MmosBDY+eAjEsId7MupExq4hD+xEYzb3cng/4BJfCOa+F8cC+ujCfBPKtWgp=
+Ryjgy+YwLLoN/Dc+7Aw=3D=3D"
 }
 ---END A2A---

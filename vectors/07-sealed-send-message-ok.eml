@@ -1,27 +1,28 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:Sealed
- #task:a272f1d5-b259-4f04-8ff7-c62068038336
- #ctx:e82e77b9-244e-450f-9aca-da0606964514
+Subject: #a2a:v0.1.0-alpha.2 #op:Sealed
+ #task:52fdfa71-e03d-4dcf-a385-ffed7568c62a
+ #ctx:e3d44b7a-b955-437e-9583-67127a65b44a
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from alice (task a272f1d5-b259-4f04-8ff7-c62068038336).
-sealed hello from the test vectors
+A2A SendMessage from alice (task 52fdfa71-e03d-4dcf-a385-ffed7568c62a).
+[sealed payload: the task content is encrypted for the recipient and is not s=
+hown here]
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
-  "sealed": "4f1eIs9JnRICHk08pEzt3VMVTMShLfwTvVhiPzCD9FCTSmAPiUZjxxuwNEwS2xe1=
-EJcVEfW8N7aLaYqQzj9NKVlHLnzSIxRYh4eX3DEuGeWKnhaNwZ8jwjh0VNhIxWSdbbBLm1ox5M0Mw=
-tcSvuGoBHm13KZbj+ZRAvJ52uPkXOCMv8VvI3WpsRibh31DtVBvb0cMekxhRtwbTs87v1aRcIN6pF=
-H6ZUY4yoCdmRhm5vPXksDuJL2sjNYav2zcQt+MHxMtcD2jmA6ljxo0e1tuKjYFztmjeTbS+3Z1rxp=
-b9a6jmu2YhJYpG39V8fItRz5qB48uS1/FOC2KwoS/jUkUmceQ1sQEu7QkxJ/PNR1bBMr+IT45D0V6=
-2xas8zrFLiHPUUaHMy9GtmJ5L5PR4R97CUuXEOPzgYx/iLWWttNNbAHJjRtSMQurr+LDWdtZUdoaE=
-oyMLYCu0zOJFRwW5dNoU6JepFnd8m9IH3JKNzUfnlhdt0412DRQjblvp5Ou74BPeoDVv+mF9xh/Yv=
-BNT9Tcaes0G/EOGzCLEYi+0QYLE2ax7IjDGus3wQpGXWUqjcql1r7lef+GSdzjUdVVKJO6fXZ+M8O=
-FF1D9taQKa0Cgm/SfanrmY1qwr3jfZmOd5G5cLFWf+XTeT9Sdpv4ATzYhfE8mmRRygBnMQ40UqbgV=
-2Z4njrnkWXr6tVGAy+yJZW+a1vtuWA16isjpEeE7d3hIYSwz"
+  "binding": "0.1.0-alpha.2",
+  "sealed": "kSkv1VaYXHhSylYw53O+KOxORDBEv1vWK1Tk+uso3ljdMglUVRRttm8KlZ16mTiP=
+L67/atSSuBncQGqVghbCuND5p03fAwsn5/dmAFxGa+pcPjzzX2UPHLvZ76GJo6uwCrM05xkDBrxmV=
+Oo2qCFLsf6LC6Wm/rJlWmjzr189eZ+CnyVdngdPbJ7ul0rLoxy4e8bv0nRFZFx11nTWM+krv8/k6a=
+R6piMFH4V33+Cy0NHW/KBnF6NeoNIKsIBoVqjpArVmeY3CiK6Kvw61midlEXn/Lg9h9pj4z1E0EQe=
+GxciJllqqyI58iAzwwHeADmaOUeHYM9j+hRHjP+8HU5HK6faZtGDeCg+tL7Dxd3rFxMCa8Y6PXofM=
+KIL+ugEt9TTCYLeIkks0ZopfQ1iAuKDaKigfxyhRNb1zCxTuriSeeTj7c3kJxtSDx4HshXMk/C+Ui=
+MhvV1I1KW6iH894wWt0nLFkeoP44ZB3xp2d9PkZs7g/A4yPULMHS6pChe4LFFUCDa3BJPsOKKo0PO=
+Vd094N8goQcFXBBX/pOXqkpFvz69/9XLVULRw9gJd46u9/7/xorLfdd2ihMTBYxRupm5eANSDUr6B=
+PwhvKEoW5XmsjqZmipbSxza8ljVwUJa7rj3WOuaAd4T/F3ZO3xfAWS10x/VcM+AHk0Qyv3ODeMXjk=
+dWLMOOsph/wmlSEzghTaodaQR0VQ4p1uEfNRryNqCB1AWupOE1pQ3g=3D=3D"
 }
 ---END A2A---

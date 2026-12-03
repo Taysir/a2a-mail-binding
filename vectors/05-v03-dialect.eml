@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage #task:t-v03 #ctx:c-v03
+Subject: #a2a:v0.1.0-alpha.2 #op:SendMessage #task:t-vec-05 #ctx:c-vec-05
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
@@ -9,14 +9,15 @@ old dialect
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "SendMessage",
   "from": "alice",
-  "nonce": "vector-v03-dialect-1",
+  "to": "bob",
+  "nonce": "vector-nonce-05",
   "sentAt": "2026-12-04T00:00:00+00:00",
   "request": {
     "message": {
-      "messageId": "m-v03",
+      "messageId": "m-vec-05",
       "role": "ROLE_USER",
       "parts": [
         {
@@ -26,7 +27,7 @@ old dialect
       ]
     }
   },
-  "sig": "aajcaWGO0GT4AZnFoRnua712wC//LbOpMvIHRSuF2VKcnVEotdDHy58ZdhZAYi+SI93=
-8QUdc0Dj++UCRSjYdDQ=3D=3D"
+  "sig": "7muOWF2D2egQM0ZuBroJY/tQTcRtUmnDttJ/uI8tyX2GKxM5UkJw0zWoIGkk9VI9a0u=
+Lm72FQec+eOUcIG3+Bg=3D=3D"
 }
 ---END A2A---

@@ -1,36 +1,37 @@
 From: mallory@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.1 #op:SendMessage
- #task:d6ba97ae-bfdd-4b65-b853-37219813b62f
- #ctx:fe1a5803-568c-4bdc-a780-f732234191a4
+Subject: #a2a:v0.1.0-alpha.2 #op:SendMessage
+ #task:31bbb012-6d4d-456c-9014-1e8f84e7da31
+ #ctx:d23846be-e1b9-4d29-9e76-9e1cf08cab76
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from mallory (task d6ba97ae-bfdd-4b65-b853-37219813b62f).
-trust me, I am totally bob's peer
+A2A SendMessage from mallory (task 31bbb012-6d4d-456c-9014-1e8f84e7da31).
+trust me
 
 ---A2A-JSON---
 {
-  "binding": "0.1.0-alpha.1",
+  "binding": "0.1.0-alpha.2",
   "op": "SendMessage",
   "from": "mallory",
-  "nonce": "c3d2d575-78e5-4c27-9726-6ae05248876d",
-  "sentAt": "2026-12-03T15:33:38.190269+00:00",
+  "to": "bob",
+  "nonce": "0dadd174-85a9-4441-8aca-3838d92d1b8e",
+  "sentAt": "2026-12-03T16:33:13.844536+00:00",
   "request": {
     "message": {
-      "messageId": "36a723f5-466b-474a-9b66-018ded3421f7",
-      "contextId": "fe1a5803-568c-4bdc-a780-f732234191a4",
-      "taskId": "d6ba97ae-bfdd-4b65-b853-37219813b62f",
+      "messageId": "87f3b529-2bd4-48c6-8e82-47de3bd156d1",
+      "contextId": "d23846be-e1b9-4d29-9e76-9e1cf08cab76",
+      "taskId": "31bbb012-6d4d-456c-9014-1e8f84e7da31",
       "role": "ROLE_USER",
       "parts": [
         {
-          "text": "trust me, I am totally bob's peer"
+          "text": "trust me"
         }
       ]
     }
   },
-  "sig": "nRynaRcTtoErjfh6qfHZykkZpnOzJfRtGqAxNhZE39dGJUx6nx7e0mixbTQOCFCjSWk=
-7l//WtLKqywEj1uyGAA=3D=3D"
+  "sig": "IXs7pOkSwiejIqgvyn9UGv6PX2AxibID6IuJxVR6pwKXjS/pmFXHISKwgJJIqX6VtOj=
+0rrLfqjQ0A+uMTjSDAQ=3D=3D"
 }
 ---END A2A---

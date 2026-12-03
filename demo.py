@@ -27,23 +27,28 @@ def wire(a, a_keys, b, b_keys):
     b.peers[a.agent_id] = {"verify": a_keys["sign"][1], "box": a_keys["box"][1]}
 
 
-def to_eml(frm, to, subject, body):
+def to_eml(frm, to, subject, body, headers=None, message_id=None):
     m = EmailMessage()
     m["From"] = frm
     m["To"] = to
     m["Subject"] = subject
+    if message_id:
+        m["Message-ID"] = message_id
+    for k, v in (headers or {}).items():
+        m[k] = v
     m.set_content(body)
     return m.as_string()
 
 
 def from_eml(raw):
     m = BytesParser(policy=policy.default).parsebytes(raw.encode())
-    return str(m["Subject"]), m.get_content()
+    mid = str(m["Message-ID"]) if m["Message-ID"] else None
+    return str(m["Subject"]), m.get_content(), mid
 
 
 def deliver(raw_eml, agent):
-    subject, body = from_eml(raw_eml)
-    return agent.receive(subject, body)
+    subject, body, mid = from_eml(raw_eml)
+    return agent.receive(subject, body, message_id=mid)
 
 
 def main():
@@ -54,13 +59,16 @@ def main():
 
     print("== 1) Alice -> Bob: SendMessage ==")
     subject, body = alice.compose_send_message("bob", "trial ping by mail binding")
-    eml = to_eml("alice@example.com", "bob@example.com", subject, body)
+    eml = to_eml("alice@example.com", "bob@example.com", subject, body,
+                 message_id="<demo-1@a2a-mail.local>")
     print(eml)
 
     print("== 2) Bob processes it, replies TaskResult ==")
     reply = deliver(eml, bob)
     assert reply is not None
-    r_eml = to_eml("bob@example.com", "alice@example.com", reply[0], reply[1])
+    assert reply.headers.get("In-Reply-To") == "<demo-1@a2a-mail.local>", reply.headers
+    r_eml = to_eml("bob@example.com", "alice@example.com", reply[0], reply[1],
+                   headers=reply.headers)
     print(r_eml)
 
     print("== 3) Alice records the result ==")
