@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.7 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.8 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.7 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.8 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -37,7 +37,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.7",
+  "version": "0.1.0-alpha.8",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -82,7 +82,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.7", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.8", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -172,8 +172,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 63 items pass (2026-12-04, after the
-  0.1.0-alpha.7 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 65 items pass (2026-12-04, after the
+  0.1.0-alpha.8 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -227,7 +227,12 @@ also answered sealed.
   normalization), not migrating a nested ledger that has no format
   stamp, -32602 for a re-send differing only in role, and unifying
   the receiver-side 128-character ID cap and the int32 range for
-  historyLength (both operations get -32602)
+  historyLength (both operations get -32602), an idempotent reply
+  with an index for a re-send that spells out default-valued fields
+  (the fingerprint's parts are also computed after codec
+  normalization), and -32602 for a re-send differing only in role
+  when the index is lost (the recovery cross-check also compares the
+  role)
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
@@ -248,6 +253,23 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.8 (2026-12-04, resolving Bob's remaining 2 items from the previous version's re-verification)
+
+- (1) The idempotency fingerprint is now computed over the parts
+  after codec normalization. The recovery path's cross-check (item
+  (2) of 0.1.0-alpha.7) normalized, but the normal path's fingerprint
+  still used the raw parts, so a re-send spelling out default-valued
+  fields (`mediaType: ""`, `filename: ""`) was accepted when there
+  was no index and given -32602 when there was. Both paths now judge
+  sameness of a message the same way
+- (2) The crash-recovery history cross-check now also compares the
+  role. The fingerprint had included the role since item (4) of
+  0.1.0-alpha.7, but the recovery cross-check compared only the
+  parts, so when the index was lost a re-send differing only in role
+  was returned as the saved result. The role is compared after both
+  sides are aligned to the codec's canonical form (the enumeration
+  name)
 
 ## Changes in 0.1.0-alpha.7 (2026-12-04, resolving Bob's remaining items 1–5 from the previous version's re-verification)
 
@@ -537,7 +559,7 @@ References can be specified, and a handler can return a complete Task
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.7, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.8, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

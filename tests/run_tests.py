@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.7. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.8. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -1765,6 +1765,81 @@ def t_receive_id_length_and_history_length_range():
     assert r and "#op:TaskResult" in r[0]
 
 
+def t_resend_with_default_valued_parts_is_same_request():
+    # 0.1.0-alpha.8 (1): the idempotency fingerprint is computed over
+    # the codec-NORMALIZED parts — the same normalization the
+    # crash-recovery cross-check has applied since alpha.2. A
+    # re-send that spells default-valued fields out ("mediaType":
+    # "", "filename": "") is the same message as the original send
+    # that omitted them, and with the message index present it is
+    # answered with the stored task; before this fix the fingerprint
+    # hashed the raw parts, so the index path refused such a re-send
+    # -32602 while the index-less recovery path accepted it.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "fingerprint result"
+
+    a, b = fresh_pair(handler=handler)
+    req1 = {"message": {"messageId": "m-fpn", "role": "ROLE_USER",
+                        "contextId": "ctx-fpn", "parts": [{"text": "same text"}]}}
+    block1 = signed_block(a, "SendMessage", nonce="n-fpn-1", request=req1)
+    r1 = b.receive(envelope.build_subject("SendMessage", "", "ctx-fpn"),
+                   envelope.build_body("x", block1))
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    assert b.ledger.get_message("alice", "m-fpn") is not None, \
+        "the first send left no index entry — the index path is not under test"
+    # re-send: same message, default-valued fields spelled out
+    req2 = {"message": {"messageId": "m-fpn", "role": "ROLE_USER",
+                        "contextId": "ctx-fpn",
+                        "parts": [{"text": "same text", "mediaType": "",
+                                   "filename": ""}]}}
+    block2 = signed_block(a, "SendMessage", nonce="n-fpn-2", request=req2)
+    r2 = b.receive(envelope.build_subject("SendMessage", "", "ctx-fpn"),
+                   envelope.build_body("x", block2))
+    assert r2 and "#op:TaskResult" in r2[0], r2
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 1, "default-spelling difference re-executed the handler"
+
+
+def t_crash_recovery_rejects_role_mismatch():
+    # 0.1.0-alpha.8 (2): the crash-recovery cross-check compares the
+    # role as well as the parts, matching the idempotency
+    # fingerprint (which has covered the role since alpha.2). With
+    # the message index lost, a re-send of the same messageId and
+    # parts but a flipped role (ROLE_USER -> ROLE_AGENT) is NOT the
+    # committed message: it is refused -32602, the handler does not
+    # run, and no index entry is written from the unverified match.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-role", "contextId": "ctx-r3",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-role", "role": "ROLE_USER",
+                              "parts": [{"text": "the ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-role", "role": "ROLE_AGENT",
+                       "contextId": "ctx-r3",
+                       "parts": [{"text": "the ask"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-r3-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-r3"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 0, "handler ran on a role-mismatched recovery match"
+    assert b.ledger.get_message("alice", "m-role") is None, \
+        "an index entry was written from the unverified match"
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -1829,5 +1904,7 @@ if __name__ == "__main__":
     check("stampless nested ledger is not migrated", t_ledger_nested_stampless_not_migrated)
     check("re-send with different role -> -32602", t_resend_with_different_role_rejected)
     check("receive-side id cap and historyLength int32 range", t_receive_id_length_and_history_length_range)
+    check("re-send with default-valued parts is the same request", t_resend_with_default_valued_parts_is_same_request)
+    check("crash recovery rejects a role mismatch", t_crash_recovery_rejects_role_mismatch)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

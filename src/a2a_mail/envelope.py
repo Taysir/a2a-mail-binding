@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.7 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.8 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 Body:
     <human-readable summary, free text>
 
@@ -19,7 +19,7 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.7"
+PROFILE_VERSION = "0.1.0-alpha.8"
 # The profile identifier is a NAME in tag URI form (RFC 4151), not a
 # locator: it does not resolve, and it does not change between profile
 # versions (the version travels in its own field). The tag authority

@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.7 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.8 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.7",
+    "version": "0.1.0-alpha.8",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.7",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.8",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -236,14 +236,23 @@ def _request_fingerprint(request: dict) -> str:
     Bob's alpha.6 re-verification, item B. The role joined the
     projection in 0.1.0-alpha.7: a re-send that flips only the role
     is a different message, not a retry — Bob's 0.1.0-alpha.6
-    re-verification, item 4.)"""
+    re-verification, item 4.) The parts enter the projection AFTER
+    the same codec normalization the crash-recovery cross-check
+    applies (`_normalized_parts`, 0.1.0-alpha.8): a re-send that
+    spells default-valued fields out (`"mediaType": ""`,
+    `"filename": ""`) is the same message as the original send that
+    omitted them. Hashing the raw parts made the two receiver paths
+    disagree — with the message index present, such a re-send was
+    refused -32602, while the index-less recovery path, which
+    normalizes, accepted it (Bob's 0.1.0-alpha.7
+    re-verification, item 1)."""
     message = request.get("message") or {}
     projection = {
         "messageId": message.get("messageId", ""),
         "contextId": message.get("contextId", ""),
         "taskId": message.get("taskId", ""),
         "role": message.get("role", ""),
-        "parts": message.get("parts", []),
+        "parts": _normalized_parts(message.get("parts")),
     }
     return hashlib.sha256(_canonical(projection)).hexdigest()
 
@@ -260,26 +269,47 @@ def _normalized_parts(parts) -> list:
     return codec.message_to_json(codec.message_from_json(probe)).get("parts", [])
 
 
+def _normalized_role(message) -> str:
+    """The message's role in the codec's canonical output form. The
+    payload parser also accepts the role spelled as the enum's
+    numeric value; the stored history always carries the enum name.
+    Round-tripping through the codec puts a re-sent message and the
+    stored entry in the same spelling before they are compared."""
+    message = message or {}
+    probe = {"messageId": message.get("messageId") or "role-normalization",
+             "role": message.get("role", ""), "parts": []}
+    return codec.message_to_json(codec.message_from_json(probe)).get("role", "")
+
+
 def _history_entry_matches(task_json: dict, request: dict) -> bool:
     """Crash-recovery cross-check (SPEC Section 9): the task found by
     history search is only accepted as this message's result when the
     history entry carrying the messageId also carries the same
-    message content (parts) as the re-sent message. A messageId found
-    with different content is a different message that reuses the id,
-    not this message's committed result. The parts are compared
-    AFTER normalization through the payload codec (0.1.0-alpha.7):
-    the stored history was written in the codec's output form, which
-    omits default-valued fields, while a re-sent message may spell
-    those same defaults out (`"mediaType": ""`, `"filename": ""`) —
-    compared raw, a faithful re-send was refused as a different
-    message (Bob's 0.1.0-alpha.6 re-verification, item 2)."""
+    message content (role and parts) as the re-sent message. A
+    messageId found with different content is a different message
+    that reuses the id, not this message's committed result. The
+    parts are compared AFTER normalization through the payload codec
+    (0.1.0-alpha.7): the stored history was written in the codec's
+    output form, which omits default-valued fields, while a re-sent
+    message may spell those same defaults out (`"mediaType": ""`,
+    `"filename": ""`) — compared raw, a faithful re-send was refused
+    as a different message (Bob's 0.1.0-alpha.6 re-verification,
+    item 2). The role is compared as well (0.1.0-alpha.8), in the
+    codec's canonical spelling on both sides: the idempotency
+    fingerprint has covered the role since 0.1.0-alpha.7, and without
+    the same check here the two receiver paths disagreed — with the
+    index lost, a re-send that flipped only the role was answered
+    with the stored task (Bob's 0.1.0-alpha.7 re-verification,
+    item 2)."""
     message = request.get("message") or {}
     message_id = message.get("messageId")
     try:
         wanted = _normalized_parts(message.get("parts"))
+        wanted_role = _normalized_role(message)
         for entry in task_json.get("history") or []:
             if isinstance(entry, dict) and entry.get("messageId") == message_id:
-                return _normalized_parts(entry.get("parts")) == wanted
+                return entry.get("role", "") == wanted_role and \
+                    _normalized_parts(entry.get("parts")) == wanted
     except BindingError:
         return False
     return False

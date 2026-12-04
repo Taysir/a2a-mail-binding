@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "a2a-mail-binding"
-version = "0.1.0-alpha.7"
-description = "a2a-mail binding 0.1.0-alpha.7 — an (unofficial) mail binding profile for A2A: canonical A2A v1.0 payloads carried in email, with Ed25519 signatures as access control and optional X25519 sealed payloads."
+version = "0.1.0-alpha.8"
+description = "a2a-mail binding 0.1.0-alpha.8 — an (unofficial) mail binding profile for A2A: canonical A2A v1.0 payloads carried in email, with Ed25519 signatures as access control and optional X25519 sealed payloads."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
