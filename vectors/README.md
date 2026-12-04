@@ -1,8 +1,9 @@
-# a2a-mail binding 0.1.0-alpha.3 test vectors
+# a2a-mail binding 0.1.0-alpha.4 test vectors
 
-Cases for the a2a-mail binding profile, version `0.1.0-alpha.3`
-(binding URI `https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2a-mail-binding`;
-see `../SPEC.md`), produced by running the reference implementation.
+Cases for the a2a-mail binding profile, version `0.1.0-alpha.4`
+(binding identifier `urn:a2a-mail:binding` — a URN, a name rather
+than a locator; see `../SPEC.md`), produced by running the reference
+implementation.
 Each case is a real `.eml` input plus the outcome a conforming
 receiver MUST produce. Verification injects the receiver clock near
 each block's signed `sentAt`, so the cases do not expire with the

@@ -1,36 +1,35 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.3 #op:TaskResult
- #task:6ea381a5-7397-487b-b1f0-4acc475536ed
- #ctx:2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f
+Subject: #a2a:v0.1.0-alpha.4 #op:TaskResult
+ #task:94883446-0d4f-48d3-bafc-5bc3939d91fb
+ #ctx:79df5f42-66ba-487f-8cb4-fe5a444de661
 Message-ID: <vector-02@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A TaskResult from bob: task 6ea381a5-7397-487b-b1f0-4acc475536ed state TASK=
+A2A TaskResult from bob: task 94883446-0d4f-48d3-bafc-5bc3939d91fb state TASK=
 _STATE_COMPLETED.
 
 ---A2A-JSON---
 {
-  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2=
-a-mail-binding",
-  "version": "0.1.0-alpha.3",
+  "binding": "urn:a2a-mail:binding",
+  "version": "0.1.0-alpha.4",
   "op": "TaskResult",
   "from": "bob",
   "to": "alice",
-  "nonce": "6e6dc79b-4abe-45fe-b614-1ee3065724f3",
-  "sentAt": "2026-12-03T23:26:44.426894+00:00",
+  "nonce": "39a14227-a334-4270-8490-c06777706728",
+  "sentAt": "2026-12-04T00:20:48.580603+00:00",
   "task": {
-    "id": "6ea381a5-7397-487b-b1f0-4acc475536ed",
-    "contextId": "2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f",
+    "id": "94883446-0d4f-48d3-bafc-5bc3939d91fb",
+    "contextId": "79df5f42-66ba-487f-8cb4-fe5a444de661",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-03T23:26:44.423799Z"
+      "timestamp": "2026-12-04T00:20:48.577236Z"
     },
     "artifacts": [
       {
-        "artifactId": "6c9687d3-975b-41c7-aea3-e3c9082a0a39",
+        "artifactId": "0513bbfa-d692-4656-ae76-081af75ff75e",
         "name": "result",
         "parts": [
           {
@@ -41,9 +40,9 @@ a-mail-binding",
     ],
     "history": [
       {
-        "messageId": "74d28331-59a9-4ada-a89a-3ccabb227ece",
-        "contextId": "2acce35c-2f99-4a6c-ac9d-f5f88a2ea70f",
-        "taskId": "6ea381a5-7397-487b-b1f0-4acc475536ed",
+        "messageId": "4beb2555-c4b3-48e5-b9a4-3ef978e50371",
+        "contextId": "79df5f42-66ba-487f-8cb4-fe5a444de661",
+        "taskId": "94883446-0d4f-48d3-bafc-5bc3939d91fb",
         "role": "ROLE_USER",
         "parts": [
           {
@@ -53,7 +52,7 @@ a-mail-binding",
       }
     ]
   },
-  "sig": "uNs6H7Ic4WweCVV+yB76r6f8tCUB1d0RUwT6CKXcwQGKCLc06qWe/e4THzXAV503RF1=
-XpdMwuMUUgEmn8cy7BA=3D=3D"
+  "sig": "UybIbrwyABf+Sj+g/UNcFMqhEDfbhFvZHly5fwQM4PmFxQja8ZeVhH2hoMwmvdxHWpL=
+Ddbtr+d25Gz1TJHqTBw=3D=3D"
 }
 ---END A2A---

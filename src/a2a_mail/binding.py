@@ -1,12 +1,12 @@
-"""a2a-mail binding 0.1.0-alpha.3 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.4 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 
 Block schema:
   {
-    "binding": "<profile URI, see BINDING_URI>",
-    "version": "0.1.0-alpha.3",
+    "binding": "<profile identifier, see BINDING_URI>",
+    "version": "0.1.0-alpha.4",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile URI>", "version": "0.1.0-alpha.3",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.4",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -40,11 +40,25 @@ A2A v1.0 semantics honoured here:
 - A TaskResult is accepted only when it answers a SendMessage this
   agent recorded as sent to that peer, or names a task already held in
   that peer's scope; anything else is ignored without state change.
-- Unsupported operations (CancelTask, ListTasks, SubscribeToTask, ...)
-  are answered with MethodNotFoundError (-32601) once the mail is fully
-  verified; unverifiable mail is never answered at all. A SendMessage
-  whose configuration explicitly sets returnImmediately to false is
-  answered with UnsupportedOperationError (-32004).
+- A continuation SendMessage against a task in a terminal state is
+  answered with UnsupportedOperationError (-32004); the handler does
+  not run. Against a live task, the handler receives the stored task
+  as its second argument (when it declares one), and the resulting
+  task inherits the stored history and artifacts: histories are
+  concatenated without duplicating a messageId, artifacts are
+  appended (an artifact re-sent under an existing artifactId replaces
+  it), and the status is the returned task's.
+- Operations A2A defines but this profile does not support
+  (CancelTask, ListTasks, SubscribeToTask, ...) are answered with
+  UnsupportedOperationError (-32004) once the mail is fully verified;
+  an op name A2A does not define at all is answered with
+  MethodNotFoundError (-32601). Unverifiable mail is never answered.
+- This binding is always non-blocking: every answer is a separate
+  mail. SendMessageConfiguration.returnImmediately therefore has no
+  applicability and never causes a rejection.
+- The subject task/ctx tags are checked against the signed block
+  (after payload validation): a tag that disagrees with the block's
+  taskId/contextId is a rejection.
 
 Access control = signature verification against the registered peer keys.
 Unsigned or unknown-signer mail is never treated as a task.
@@ -56,9 +70,14 @@ and returned as-is — so a handler may answer with a non-terminal state
 polls it later with GetTask or resumes it with a continuation
 SendMessage naming the task id. If the handler fails, the nonce claim
 is released and an InternalError (-32603) reply is returned, so the
-sender may retry the same mail.
+sender may retry the same mail. Handlers SHOULD be idempotent: a
+handler that fails after producing an external side effect may be
+re-executed by a retry. A handler that wants a failure to be final
+returns a Task in TASK_STATE_FAILED instead of raising; that result is
+committed like any other and a re-send does not re-execute it.
 """
 import copy
+import inspect
 import uuid
 from datetime import datetime, timedelta, timezone
 from email import policy
@@ -69,13 +88,28 @@ import jcs
 
 from . import codec, crypto, envelope
 from .codec import BindingError
-from .ledger import Ledger
+from .ledger import Ledger, TERMINAL_STATES
 
 BINDING_URI = envelope.BINDING_URI
 PROFILE_VERSION = envelope.PROFILE_VERSION
 # Backwards-compatible alias: the binding identifier is the URI above.
 BINDING_ID = BINDING_URI
 SUPPORTED_OPS = ("SendMessage", "GetTask", "TaskResult", "Error")
+# Operations A2A v1.0 defines but this profile does not support: a
+# verified mail naming one is answered UnsupportedOperationError
+# (-32004). Any other op name is not an A2A operation at all and is
+# answered MethodNotFoundError (-32601). See SPEC Section 8.5.
+UNSUPPORTED_KNOWN_OPS = (
+    "SendStreamingMessage",
+    "CancelTask",
+    "ListTasks",
+    "SubscribeToTask",
+    "SetTaskPushNotificationConfig",
+    "GetTaskPushNotificationConfig",
+    "ListTaskPushNotificationConfigs",
+    "DeleteTaskPushNotificationConfig",
+    "GetExtendedAgentCard",
+)
 CONTENT_TYPE = "text/plain; charset=utf-8"
 
 MAX_MESSAGE_BYTES = 1_000_000          # whole mail (subject + body), UTF-8 bytes
@@ -89,15 +123,69 @@ ERR_INVALID_PARAMS = -32602        # InvalidParamsError
 ERR_INTERNAL = -32603              # InternalError
 
 
+MAX_SAFE_INTEGER = 2**53 - 1  # largest integer every JSON consumer
+# (JavaScript included) represents exactly; see SPEC Section 5.
+
+
+def _check_integer_range(value, path="$"):
+    """Reject integer values outside +/-(2^53 - 1). JCS alone does not
+    draw the line here: 2^53 and 10^21 are exact doubles, so JCS
+    serializes them, but they are outside the range in which integer
+    values survive every JSON implementation intact. Floats are not
+    affected: a float is a double by definition."""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        if abs(value) > MAX_SAFE_INTEGER:
+            raise BindingError(
+                f"integer at {path} is outside the +/-(2^53 - 1) range: {value}")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_integer_range(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            _check_integer_range(item, f"{path}[{i}]")
+
+
 def _canonical(block: dict) -> bytes:
     """The signature/sealing input: JCS (RFC 8785) canonical JSON.
     Values JSON cannot canonically represent (non-finite numbers,
     integers a double cannot represent exactly, non-string keys, ...)
-    are rejected by the JCS library and surface as BindingError."""
+    are rejected by the JCS library and surface as BindingError, as
+    are integer values outside +/-(2^53 - 1) (SPEC Section 5)."""
+    _check_integer_range(block)
     try:
         return jcs.canonicalize(block)
     except Exception as e:
         raise BindingError(f"block is not JCS-canonicalizable: {e}") from e
+
+
+def _merge_continuation(existing: dict, new: dict) -> dict:
+    """Combine the stored task of a continuation with the handler's
+    fresh result (SPEC Section 8.1): the result's status wins, the
+    history is the stored history followed by the result's entries
+    whose messageId is not already present, and the artifacts are the
+    stored ones — an artifact re-sent under an existing artifactId
+    replaces that entry — followed by the result's new artifacts."""
+    merged = dict(new)
+    old_history = existing.get("history") or []
+    seen_ids = {h.get("messageId") for h in old_history if isinstance(h, dict)}
+    merged["history"] = list(old_history) + [
+        h for h in (new.get("history") or [])
+        if not (isinstance(h, dict) and h.get("messageId") in seen_ids)
+    ]
+    artifacts = list(existing.get("artifacts") or [])
+    positions = {a.get("artifactId"): i for i, a in enumerate(artifacts)
+                 if isinstance(a, dict)}
+    for art in new.get("artifacts") or []:
+        aid = art.get("artifactId") if isinstance(art, dict) else None
+        if aid is not None and aid in positions:
+            artifacts[positions[aid]] = art
+        else:
+            artifacts.append(art)
+    merged["artifacts"] = artifacts
+    return merged
 
 
 def _now_iso() -> str:
@@ -116,8 +204,10 @@ def _parse_sent_at(value) -> datetime:
     return ts.astimezone(timezone.utc)
 
 
-def echo_handler(message: t.Message) -> str:
-    """Default skill: completes the task, echoing the received text."""
+def echo_handler(message: t.Message, existing_task: t.Task = None) -> str:
+    """Default skill: completes the task, echoing the received text.
+    The second argument is the stored task on a continuation (None for
+    a new task); handlers that do not need it may omit the parameter."""
     return f"echo: {codec.message_text(message)}"
 
 
@@ -168,15 +258,24 @@ class MailAgent:
         return block
 
     def compose_send_message(self, peer_id, text, context_id="", task_id=None,
-                             seal=False, in_reply_to=None, references=None):
+                             seal=False, in_reply_to=None, references=None,
+                             message_id=None):
         """Compose a SendMessage mail. For a NEW task, leave task_id as
         None: the receiver generates the task id (A2A server role) and
         reports it in the TaskResult reply. Pass task_id only to
-        continue a task the peer already holds for us."""
+        continue a task the peer already holds for us.
+
+        message_id normally stays None and a fresh UUID is generated.
+        Pass an explicit message_id ONLY to re-send the same logical
+        message — e.g. when the TaskResult reply was lost: the
+        receiver's (sender, messageId) idempotency then answers with
+        the stored task instead of executing the message again, which
+        is the sender-side half of crash/loss recovery (SPEC 8.1)."""
         ctx = context_id or str(uuid.uuid4())
         msg = codec.new_text_message(
             text, role=t.Role.ROLE_USER,
-            message_id=str(uuid.uuid4()), context_id=ctx, task_id=task_id or "")
+            message_id=message_id or str(uuid.uuid4()),
+            context_id=ctx, task_id=task_id or "")
         req = t.SendMessageRequest(message=msg)
         block = self._block("SendMessage", "request", codec.send_request_to_json(req),
                             to=peer_id, seal_to=peer_id if seal else None)
@@ -332,12 +431,19 @@ class MailAgent:
         dedupe_key = f"{sender}:{nonce}"
 
         if op not in SUPPORTED_OPS:
-            # Fully verified but not an operation of this profile:
-            # answer MethodNotFoundError (never answer unverified mail).
+            # Fully verified but not an operation this profile performs
+            # (never answer unverified mail). An operation A2A defines
+            # but the profile does not support is answered
+            # UnsupportedOperationError; a name A2A does not define at
+            # all is answered MethodNotFoundError (SPEC Section 8.5).
             if not self.ledger.claim_processed(dedupe_key, op):
                 return None
             task_tag = tags["task"] if tags["task"] != "-" else ""
-            return self._error_reply(ERR_METHOD_NOT_FOUND, "MethodNotFoundError",
+            if op in UNSUPPORTED_KNOWN_OPS:
+                code, name = ERR_UNSUPPORTED_OPERATION, "UnsupportedOperationError"
+            else:
+                code, name = ERR_METHOD_NOT_FOUND, "MethodNotFoundError"
+            return self._error_reply(code, name,
                                      to=sender, task_id=task_tag,
                                      in_reply_to=message_id, seal=was_sealed)
 
@@ -361,22 +467,31 @@ class MailAgent:
             if not isinstance(block.get("error"), dict):
                 raise BindingError("Error block requires an error object")
 
+        # Subject task/ctx tags must agree with the signed payload
+        # (checked here, after payload validation, so the values are
+        # known-good; a mismatch spends no nonce). GetTask carries a
+        # task id but no context id; an Error block carries neither, so
+        # there is nothing in the block to check an Error's tags
+        # against.
+        if op == "SendMessage":
+            self._check_tags(tags, task=req.message.task_id,
+                             ctx=req.message.context_id)
+        elif op == "GetTask":
+            self._check_tags(tags, task=block["request"]["id"], ctx=None)
+        elif op == "TaskResult":
+            task_block = block["task"]
+            self._check_tags(tags, task=task_block.get("id"),
+                             ctx=task_block.get("contextId"))
+
         # Atomic check-and-set: a duplicate delivery or replay ends here.
         if not self.ledger.claim_processed(dedupe_key, op):
             return None
 
         if op == "SendMessage":
-            config = block["request"].get("configuration")
-            if isinstance(config, dict) and config.get("returnImmediately") is False:
-                # Explicitly requested: the caller demands the blocking
-                # form, which a store-and-forward mail binding cannot
-                # provide (Section 8.5).
-                return self._error_reply(ERR_UNSUPPORTED_OPERATION,
-                                         "UnsupportedOperationError",
-                                         to=sender,
-                                         task_id=req.message.task_id or "",
-                                         context_id=req.message.context_id or "",
-                                         in_reply_to=message_id, seal=was_sealed)
+            # configuration.returnImmediately is not consulted: this
+            # binding is always non-blocking and every answer is a
+            # separate mail, so the option has no applicability and
+            # never causes a rejection (SPEC Section 8.5).
             return self._on_send_message(block, req, dedupe_key, message_id, was_sealed)
         if op == "GetTask":
             return self._on_get_task(block, message_id, was_sealed)
@@ -388,6 +503,24 @@ class MailAgent:
             self.last_error = block.get("error")
             return None
         return None
+
+    @staticmethod
+    def _check_tags(tags, task, ctx):
+        """Bind the (unsigned) subject routing tags to the signed
+        block: the task tag must equal the block's task id ('-' when
+        the block carries none), and — when ctx is not None — the ctx
+        tag must equal the block's context id ('-' when none)."""
+        expected_task = task or "-"
+        if tags["task"] != expected_task:
+            raise BindingError(
+                f"subject task tag {tags['task']!r} does not match "
+                f"block task {expected_task!r}")
+        if ctx is not None:
+            expected_ctx = ctx or "-"
+            if tags["ctx"] != expected_ctx:
+                raise BindingError(
+                    f"subject ctx tag {tags['ctx']!r} does not match "
+                    f"block context {expected_ctx!r}")
 
     def _accept_task_result(self, sender, task_json) -> bool:
         """A TaskResult is taken in only when it answers work this agent
@@ -434,17 +567,27 @@ class MailAgent:
                                summary=summary, in_reply_to=message_id,
                                seal=was_sealed)
 
+        prior = None
         if msg.task_id:
             # Continuation of an existing task only; a client-chosen id
             # for a NEW task is not supported (A2A: ids are server-made).
-            stored = self.ledger.get_task(msg.task_id, peer=sender)
-            if stored is None:
+            prior = self.ledger.get_task(msg.task_id, peer=sender)
+            if prior is None:
                 return self._error_reply(ERR_TASK_NOT_FOUND, "TaskNotFoundError",
                                          to=sender, task_id=msg.task_id,
                                          context_id=msg.context_id,
                                          in_reply_to=message_id, seal=was_sealed)
+            prior_state = (prior.get("status") or {}).get("state", "")
+            if prior_state in TERMINAL_STATES:
+                # A finished task cannot be resumed or extended; the
+                # handler does not run (SPEC Section 8.1).
+                return self._error_reply(ERR_UNSUPPORTED_OPERATION,
+                                         "UnsupportedOperationError",
+                                         to=sender, task_id=msg.task_id,
+                                         context_id=prior.get("contextId", ""),
+                                         in_reply_to=message_id, seal=was_sealed)
             task_id = msg.task_id
-            ctx = stored.get("contextId") or msg.context_id or str(uuid.uuid4())
+            ctx = prior.get("contextId") or msg.context_id or str(uuid.uuid4())
         else:
             task_id = str(uuid.uuid4())  # server-generated
             ctx = msg.context_id or str(uuid.uuid4())
@@ -452,8 +595,10 @@ class MailAgent:
         msg.context_id = ctx
 
         try:
-            result = self.handler(msg)
-            task_json = self._task_json_from_result(result, msg, task_id, ctx)
+            existing = codec.task_from_json(prior) if prior is not None else None
+            result = self._invoke_handler(msg, existing)
+            task_json = self._task_json_from_result(result, msg, task_id, ctx,
+                                                    existing=prior)
         except Exception:
             # Nothing took effect: release the nonce claim so the sender
             # can retry this very mail, and report an internal error.
@@ -470,27 +615,49 @@ class MailAgent:
                            task_id=stored["id"], context_id=stored.get("contextId", ""),
                            summary=summary, in_reply_to=message_id, seal=was_sealed)
 
+    def _invoke_handler(self, msg, existing_task):
+        """Call the skill handler. A handler that declares a second
+        positional parameter receives the stored task (an a2a.types
+        .Task) on a continuation, or None for a new task; a
+        one-parameter handler is called with the message alone."""
+        try:
+            params = list(inspect.signature(self.handler).parameters.values())
+        except (TypeError, ValueError):
+            params = []
+        takes_existing = any(
+            p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or sum(
+            1 for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                          inspect.Parameter.POSITIONAL_OR_KEYWORD)) >= 2
+        if takes_existing:
+            return self.handler(msg, existing_task)
+        return self.handler(msg)
+
     @staticmethod
-    def _task_json_from_result(result, msg, task_id, ctx):
+    def _task_json_from_result(result, msg, task_id, ctx, existing=None):
         if isinstance(result, t.Task):
             task = result
             task.id = task_id
             task.context_id = ctx
             if len(task.history) == 0:
                 task.history.append(msg)
-            return codec.task_to_json(task)
-        reply_text = result if isinstance(result, str) else str(result)
-        ts = Timestamp()
-        ts.FromDatetime(datetime.now(timezone.utc))
-        task = t.Task(
-            id=task_id,
-            context_id=ctx,
-            status=t.TaskStatus(state=t.TaskState.TASK_STATE_COMPLETED, timestamp=ts),
-            artifacts=[t.Artifact(artifact_id=str(uuid.uuid4()), name="result",
-                                  parts=[t.Part(text=reply_text)])],
-            history=[msg],
-        )
-        return codec.task_to_json(task)
+            task_json = codec.task_to_json(task)
+        else:
+            reply_text = result if isinstance(result, str) else str(result)
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            task = t.Task(
+                id=task_id,
+                context_id=ctx,
+                status=t.TaskStatus(state=t.TaskState.TASK_STATE_COMPLETED, timestamp=ts),
+                artifacts=[t.Artifact(artifact_id=str(uuid.uuid4()), name="result",
+                                      parts=[t.Part(text=reply_text)])],
+                history=[msg],
+            )
+            task_json = codec.task_to_json(task)
+        if existing is not None:
+            task_json = _merge_continuation(existing, task_json)
+        return task_json
 
     def _on_get_task(self, block, message_id=None, was_sealed=False):
         task_id = block["request"]["id"]

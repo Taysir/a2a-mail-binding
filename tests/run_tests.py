@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.3. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.4. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -313,16 +313,32 @@ def t_threading_headers():
 
 
 def t_nonce_retention_pruning():
-    # Review #7: processed entries older than the retention window are
-    # pruned on save; legacy timestamp-less entries are kept.
+    # Review #7 + alpha.4 (e)(g): entries older than the retention window
+    # (32 days, covering the 30+1 day freshness span) are pruned on
+    # save — in the processed set AND the message index AND the
+    # outgoing records; legacy timestamp-less entries are kept.
+    from datetime import timedelta
     from a2a_mail import Ledger
     path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
     led = Ledger(path)
-    led.data["processed"]["old:nonce"] = {"note": "SendMessage", "at": "2020-01-01T00:00:00+00:00"}
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=33)).isoformat()
+    edge = (now - timedelta(days=31)).isoformat()
+    led.data["processed"]["old:nonce"] = {"note": "SendMessage", "at": old}
+    led.data["processed"]["edge:nonce"] = {"note": "SendMessage", "at": edge}
     led.data["processed"]["legacy:nonce"] = "SendMessage"
+    led.data["messages"]["alice:m-old"] = {"task_id": "t", "context_id": "", "at": old}
+    led.data["messages"]["alice:m-edge"] = {"task_id": "t", "context_id": "", "at": edge}
+    led.data["outgoing"]["bob:m-old"] = {"task_id": None, "context_id": "", "at": old}
+    led.data["outgoing"]["bob:m-legacy"] = {"task_id": None, "context_id": ""}
     led.mark_processed("fresh:nonce", "SendMessage")  # triggers save + prune
     assert "old:nonce" not in led.data["processed"]
+    assert "edge:nonce" in led.data["processed"]  # 31 days: inside the 32-day retention
     assert "legacy:nonce" in led.data["processed"]
+    assert "alice:m-old" not in led.data["messages"]
+    assert "alice:m-edge" in led.data["messages"]
+    assert "bob:m-old" not in led.data["outgoing"]
+    assert "bob:m-legacy" in led.data["outgoing"]
     assert led.data["processed"]["fresh:nonce"]["note"] == "SendMessage"
     assert Ledger(path).seen("fresh:nonce")  # persisted across instances
 
@@ -345,12 +361,24 @@ def t_client_chosen_task_id_rejected():
 
 def t_continuation_of_known_task():
     # v3 #2: referencing a task the peer already holds for us is a
-    # legitimate continuation and executes against the same task id.
+    # legitimate continuation and executes against the same task id —
+    # as long as the task is not in a terminal state (alpha.4 (b): a
+    # terminal task answers -32004 instead, see
+    # t_terminal_task_continuation_rejected). So the first step parks
+    # the task in WORKING and the continuation completes it.
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
     calls = {"n": 0}
 
     def handler(msg):
         calls["n"] += 1
-        return f"step {calls['n']}"
+        if calls["n"] == 1:
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            return at.Task(status=at.TaskStatus(
+                state=at.TaskState.TASK_STATE_WORKING, timestamp=ts),
+                history=[msg])
+        return "step 2"
 
     a, b = fresh_pair(handler=handler)
     s, body = a.compose_send_message("bob", "begin")
@@ -360,7 +388,9 @@ def t_continuation_of_known_task():
     assert f"#task:{task_id}" in s2
     r2 = b.receive(s2, body2)
     assert r2 and "#op:TaskResult" in r2[0]
-    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    task2 = envelope.parse_body(r2[1])["task"]
+    assert task2["id"] == task_id
+    assert task2["status"]["state"] == "TASK_STATE_COMPLETED"
     assert calls["n"] == 2
 
 
@@ -476,12 +506,27 @@ def t_terminal_state_not_rolled_back():
     assert stored["status"]["state"] == "TASK_STATE_COMPLETED"
 
 
-def t_unsupported_op_method_not_found():
-    # v3 #14: a verified but unsupported op is answered -32601.
+def t_unsupported_known_op():
+    # alpha.4 (h): an operation A2A defines but this profile does not
+    # support is answered -32004 UnsupportedOperationError.
     a, b = fresh_pair()
     block = signed_block(a, "CancelTask", nonce="n-cancel",
                          request={"id": "whatever"})
     reply = b.receive(envelope.build_subject("CancelTask", "whatever"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32004
+    assert a.last_error["message"] == "UnsupportedOperationError"
+
+
+def t_unknown_op_method_not_found():
+    # alpha.4 (h): an op name A2A does not define at all is answered
+    # -32601 MethodNotFoundError.
+    a, b = fresh_pair()
+    block = signed_block(a, "ExplodeTask", nonce="n-explode",
+                         request={"id": "whatever"})
+    reply = b.receive(envelope.build_subject("ExplodeTask", "whatever"),
                       envelope.build_body("x", block))
     assert reply and "#op:Error" in reply[0]
     assert a.receive(*reply) is None
@@ -638,9 +683,14 @@ def t_ledger_peer_is_required():
         pass
 
 
-def t_return_immediately_false_unsupported():
-    # alpha.3 #9: configuration.returnImmediately explicitly false is a
-    # request this binding cannot honour: -32004, handler not run.
+def t_return_immediately_never_rejected():
+    # alpha.4 (c): Bob's proposal adopted — this binding is always
+    # non-blocking (every answer is a separate mail), so
+    # returnImmediately has no applicability: false, true and absent
+    # are ALL processed normally and never cause a rejection. (The
+    # alpha.3 rule "false -> -32004" is withdrawn: over the SDK's protobuf
+    # JSON the false value is the default and is omitted, so the rule
+    # could never fire for SDK-built requests anyway.)
     calls = {"n": 0}
 
     def handler(msg):
@@ -648,23 +698,18 @@ def t_return_immediately_false_unsupported():
         return "done"
 
     a, b = fresh_pair(handler=handler)
-    req = {"message": {"messageId": "m-ri", "role": "ROLE_USER",
-                       "parts": [{"text": "wait for me"}]},
-           "configuration": {"returnImmediately": False}}
-    block = signed_block(a, "SendMessage", nonce="n-ri-false", request=req)
-    reply = b.receive(envelope.build_subject("SendMessage"),
-                      envelope.build_body("x", block))
-    assert reply and "#op:Error" in reply[0]
-    assert a.receive(*reply) is None
-    assert a.last_error["code"] == -32004
-    assert a.last_error["message"] == "UnsupportedOperationError"
-    assert calls["n"] == 0
-    req["configuration"] = {"returnImmediately": True}
-    block = signed_block(a, "SendMessage", nonce="n-ri-true", request=req)
-    reply = b.receive(envelope.build_subject("SendMessage"),
-                      envelope.build_body("x", block))
-    assert reply and "#op:TaskResult" in reply[0]
-    assert calls["n"] == 1
+    for i, config in enumerate(({"returnImmediately": False},
+                                {"returnImmediately": True},
+                                None)):
+        req = {"message": {"messageId": f"m-ri-{i}", "role": "ROLE_USER",
+                           "parts": [{"text": "process me"}]}}
+        if config is not None:
+            req["configuration"] = config
+        block = signed_block(a, "SendMessage", nonce=f"n-ri-{i}", request=req)
+        reply = b.receive(envelope.build_subject("SendMessage"),
+                          envelope.build_body("x", block))
+        assert reply and "#op:TaskResult" in reply[0], (config, reply)
+    assert calls["n"] == 3
 
 
 def t_input_required_resume():
@@ -761,7 +806,7 @@ def t_crash_recovery_semantics():
     req = {"message": {"messageId": "m-crash", "role": "ROLE_USER",
                        "contextId": "ctx-crash", "parts": [{"text": "do it"}]}}
     block = signed_block(a, "SendMessage", nonce="n-crash-1", request=req)
-    reply = b.receive(envelope.build_subject("SendMessage"),
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-crash"),
                       envelope.build_body("x", block))
     assert reply and "#op:TaskResult" in reply[0]
     assert envelope.parse_body(reply[1])["task"]["id"] == "committed-task"
@@ -799,6 +844,183 @@ def t_mime_base64_without_charset():
     assert reply and "#op:TaskResult" in reply[0]
 
 
+def t_continuation_merges_history_and_artifacts():
+    # alpha.4 (a): a continuation hands the stored task to the handler and
+    # the result INHERITS the stored history and artifacts instead of
+    # replacing them.
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
+    seen_existing = []
+
+    def handler(msg, existing=None):
+        from a2a_mail import codec
+        if existing is None:
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            return at.Task(
+                status=at.TaskStatus(
+                    state=at.TaskState.TASK_STATE_INPUT_REQUIRED, timestamp=ts),
+                artifacts=[at.Artifact(artifact_id="art-partial", name="partial",
+                                       parts=[at.Part(text="partial data")])],
+                history=[msg])
+        seen_existing.append(existing)
+        return "final answer"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "begin the job")
+    r1 = b.receive(s, body)
+    task1 = envelope.parse_body(r1[1])["task"]
+    assert task1["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+    s2, body2 = a.compose_send_message("bob", "here is the input",
+                                       task_id=task1["id"])
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    task2 = envelope.parse_body(r2[1])["task"]
+    assert task2["id"] == task1["id"]
+    assert task2["status"]["state"] == "TASK_STATE_COMPLETED"
+    # the handler was given the stored task as its second argument
+    assert len(seen_existing) == 1 and seen_existing[0].id == task1["id"]
+    # history: both messages, in order, no duplication
+    hist_ids = [h["messageId"] for h in task2["history"]]
+    msg1_id = envelope.parse_body(body)["request"]["message"]["messageId"]
+    msg2_id = envelope.parse_body(body2)["request"]["message"]["messageId"]
+    assert hist_ids == [msg1_id, msg2_id], hist_ids
+    # artifacts: the parked partial artifact AND the new result artifact
+    art_ids = [x["artifactId"] for x in task2["artifacts"]]
+    assert "art-partial" in art_ids and len(art_ids) == 2, art_ids
+    texts = [p["text"] for x in task2["artifacts"] for p in x["parts"] if "text" in p]
+    assert "partial data" in texts and "final answer" in texts
+
+
+def t_terminal_task_continuation_rejected():
+    # alpha.4 (b): continuing a task in a terminal state answers -32004
+    # and the handler does NOT run again.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "done"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "one-shot job")
+    r1 = b.receive(s, body)
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    s2, body2 = a.compose_send_message("bob", "continue anyway", task_id=task_id)
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:Error" in r2[0]
+    assert a.receive(*r2) is None
+    assert a.last_error["code"] == -32004
+    assert a.last_error["message"] == "UnsupportedOperationError"
+    assert calls["n"] == 1, "handler re-ran against a terminal task"
+
+
+def t_compose_message_id_recovery():
+    # alpha.4 (d): the sender can pin message_id when composing. When the
+    # TaskResult reply is lost, re-composing the same message (same
+    # messageId, fresh nonce) is answered with the stored task and the
+    # handler does NOT run again — recovery through the sender API.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "recovered result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "recover me", message_id="m-recover-1")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    # ... the reply is lost in transit; alice re-sends the same message
+    s2, body2 = a.compose_send_message("bob", "recover me", message_id="m-recover-1")
+    assert s2 != s or body2 != body  # fresh nonce: a new mail, the same message
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 1, f"handler ran {calls['n']} times"
+
+
+def t_integer_range_rejected():
+    # alpha.4 (f): integer values outside +/-(2^53 - 1) are rejected even
+    # though JCS alone would serialize some of them (2^53, 10^21 are
+    # exact doubles). Floats are unaffected.
+    from a2a_mail.binding import _canonical
+    assert _canonical({"n": 2**53 - 1}) == b'{"n":9007199254740991}'
+    assert _canonical({"n": -(2**53 - 1)}) == b'{"n":-9007199254740991}'
+    assert _canonical({"n": 1.5}) == b'{"n":1.5}'
+    for bad in (2**53, -(2**53), 10**21, [2**53], {"x": 2**60}):
+        try:
+            _canonical({"n": bad})
+            raise AssertionError(f"out-of-range integer accepted: {bad!r}")
+        except BindingError as e:
+            assert "2^53" in str(e)
+    # ... and on the wire: such a block cannot even be verified.
+    a, b = fresh_pair()
+    block = signed_block(a, "GetTask", nonce="n-bigint", request={"id": "t1"})
+    block["x-num"] = 2**53
+    expect_binding_error(b, envelope.build_subject("GetTask", "t1"),
+                         envelope.build_body("x", block), "2^53")
+
+
+def t_failed_task_result_is_final():
+    # alpha.4 (j): a handler that returns a FAILED Task (instead of
+    # raising) commits that failure: a re-send — same mail or fresh
+    # nonce — is answered with the stored FAILED task and the handler
+    # does NOT run again.
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        ts = Timestamp()
+        ts.FromDatetime(datetime.now(timezone.utc))
+        return at.Task(status=at.TaskStatus(
+            state=at.TaskState.TASK_STATE_FAILED, timestamp=ts), history=[msg])
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "fail finally")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task1 = envelope.parse_body(r1[1])["task"]
+    assert task1["status"]["state"] == "TASK_STATE_FAILED"
+    assert b.receive(s, body) is None  # same mail: nonce claim stands
+    block = envelope.parse_body(body)
+    block["nonce"] = "fresh-nonce-for-failed"
+    del block["sig"]
+    from a2a_mail.binding import _canonical
+    block["sig"] = crypto.sign(a.sign_priv, _canonical(block))
+    r2 = b.receive(s, envelope.build_body("retry", block))
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert envelope.parse_body(r2[1])["task"]["id"] == task1["id"]
+    assert envelope.parse_body(r2[1])["task"]["status"]["state"] == "TASK_STATE_FAILED"
+    assert calls["n"] == 1, f"handler ran {calls['n']} times"
+
+
+def t_subject_task_ctx_tags_checked():
+    # alpha.4 (k): the subject #task:/#ctx: tags must agree with the
+    # signed block, for SendMessage and TaskResult alike.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "tag check")
+    tags = envelope.parse_subject(s)
+    bad_ctx = envelope.build_subject("SendMessage", "", "not-the-context")
+    expect_binding_error(b, bad_ctx, body, "ctx tag")
+    bad_task = envelope.build_subject("SendMessage", "not-a-task", tags["ctx"])
+    expect_binding_error(b, bad_task, body, "task tag")
+    # the untouched mail still processes fine
+    reply = b.receive(s, body)
+    assert reply and "#op:TaskResult" in reply[0]
+    # ... and a TaskResult whose subject ctx disagrees with its task
+    rtags = envelope.parse_subject(reply[0])
+    bad_reply = envelope.build_subject("TaskResult", rtags["task"], "not-the-context")
+    try:
+        a.receive(bad_reply, reply[1])
+        raise AssertionError("TaskResult with wrong ctx tag accepted")
+    except BindingError as e:
+        assert "ctx tag" in str(e)
+    assert a.receive(*reply) is None  # the genuine reply is accepted
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -823,7 +1045,8 @@ if __name__ == "__main__":
     check("sentAt freshness window", t_sent_at_freshness_window)
     check("handler failure releases nonce, Error -32603", t_handler_failure_releases_nonce)
     check("terminal state not rolled back", t_terminal_state_not_rolled_back)
-    check("unsupported op -> MethodNotFoundError -32601", t_unsupported_op_method_not_found)
+    check("unsupported known op -> -32004", t_unsupported_known_op)
+    check("unknown op -> MethodNotFoundError -32601", t_unknown_op_method_not_found)
     check("integer-versioned binding rejected", t_old_integer_binding_rejected)
     check("nonce claim is atomic check-and-set", t_nonce_claim_is_atomic_check_and_set)
     check("MIME multipart extraction and charset", t_mime_multipart_and_charset)
@@ -832,7 +1055,13 @@ if __name__ == "__main__":
     check("GetTask historyLength trimming and -32602", t_get_task_history_length)
     check("unsolicited TaskResult ignored", t_unsolicited_task_result_ignored)
     check("ledger peer argument is required", t_ledger_peer_is_required)
-    check("returnImmediately=false -> -32004", t_return_immediately_false_unsupported)
+    check("returnImmediately never causes rejection", t_return_immediately_never_rejected)
+    check("continuation merges history and artifacts", t_continuation_merges_history_and_artifacts)
+    check("terminal task continuation -> -32004", t_terminal_task_continuation_rejected)
+    check("compose message_id enables recovery re-send", t_compose_message_id_recovery)
+    check("integer range +/-(2^53-1) enforced", t_integer_range_rejected)
+    check("returned FAILED task is final, not re-executed", t_failed_task_result_is_final)
+    check("subject task/ctx tags checked against block", t_subject_task_ctx_tags_checked)
     check("INPUT_REQUIRED task resumed by continuation", t_input_required_resume)
     check("AUTH_REQUIRED task resumed by continuation", t_auth_required_resume)
     check("crash recovery by messageId with fresh nonce", t_crash_recovery_semantics)

@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.3 #op:SendMessage #task:- #ctx:vec-ctx-5
+Subject: #a2a:v0.1.0-alpha.4 #op:SendMessage #task:- #ctx:vec-ctx-5
 Message-ID: <vector-05@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
@@ -10,9 +10,8 @@ old dialect
 
 ---A2A-JSON---
 {
-  "binding": "https://github.com/Taysir/a2a-mail-binding/blob/main/SPEC.md#a2=
-a-mail-binding",
-  "version": "0.1.0-alpha.3",
+  "binding": "urn:a2a-mail:binding",
+  "version": "0.1.0-alpha.4",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -31,7 +30,7 @@ a-mail-binding",
       ]
     }
   },
-  "sig": "+PEh8A4/30Bdl8nk2r92QeUxYrNJya4Z7H1uqrnwMpGK/KZ+QYgaJTn6m/ElFFklbco=
-yYw1/0Kla9DTBKOFeAA=3D=3D"
+  "sig": "TuvIXny+PAbXo06CI3AFQn+FyEuXShTa/5S022KWcAvXLmXHMLP4zfbSjaQA5ttoy1o=
+aYLIYNU/YLqceYZk/CA=3D=3D"
 }
 ---END A2A---

@@ -13,9 +13,13 @@ Storage is one JSON file. Robustness properties:
   one is dropped, and a task that has reached a terminal state
   (COMPLETED / FAILED / CANCELED / REJECTED) is never overwritten by a
   different or non-terminal state.
-- Processed-nonce entries carry a timestamp and are pruned on save once
-  older than RETENTION_DAYS. Legacy plain-string entries (0.1.0-alpha.1)
-  have no timestamp and are kept.
+- Processed-nonce entries, message-index entries and outgoing records
+  all carry a timestamp and are pruned on save once older than
+  RETENTION_DAYS. The retention (32 days) deliberately covers the
+  sentAt freshness span (30 days into the past plus 1 day of tolerated
+  future skew), so a nonce can never be pruned while a mail carrying
+  it could still pass the freshness check. Legacy plain-string entries
+  (0.1.0-alpha.1) have no timestamp and are kept.
 - The nonce check-and-set is a single locked operation
   (claim_processed), so two concurrent receivers cannot both pass the
   replay check for the same nonce. A claim can be released
@@ -32,7 +36,7 @@ import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-RETENTION_DAYS = 30
+RETENTION_DAYS = 32
 TERMINAL_STATES = {
     "TASK_STATE_COMPLETED",
     "TASK_STATE_FAILED",
@@ -101,7 +105,12 @@ class Ledger:
 
     def _prune(self):
         cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
-        for key, entry in list(self.data["processed"].items()):
+        for name in ("processed", "messages", "outgoing"):
+            self._prune_map(self.data[name], cutoff)
+
+    @staticmethod
+    def _prune_map(mapping, cutoff):
+        for key, entry in list(mapping.items()):
             at = entry.get("at") if isinstance(entry, dict) else None
             if not at:
                 continue  # legacy entry without timestamp: kept
@@ -109,8 +118,10 @@ class Ledger:
                 ts = datetime.fromisoformat(at)
             except ValueError:
                 continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
             if ts < cutoff:
-                del self.data["processed"][key]
+                del mapping[key]
 
     # tasks, scoped per peer (peer is REQUIRED: no unscoped keys)
     @staticmethod
@@ -181,6 +192,7 @@ class Ledger:
             self.data["messages"][f"{peer}:{message_id}"] = {
                 "task_id": task_id,
                 "context_id": context_id,
+                "at": datetime.now(timezone.utc).isoformat(),
             }
             self._save()
 
@@ -195,6 +207,7 @@ class Ledger:
             self.data["outgoing"][f"{peer}:{message_id}"] = {
                 "task_id": task_id,
                 "context_id": context_id,
+                "at": datetime.now(timezone.utc).isoformat(),
             }
             self._save()
 
