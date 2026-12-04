@@ -13,7 +13,8 @@ Storage is one JSON file. Robustness properties:
   requesting peer's scope. The peer argument is REQUIRED: there is no
   unscoped lookup and no unscoped fallback. (Ledger files written by
   earlier iterations, which used flat "<peer>:<id>" keys, are migrated
-  to the nested layout on load.)
+  to the nested layout the first time they are loaded — the format
+  stamp below makes that migration run exactly once.)
 - Task updates are monotonic: a stored task's status never moves
   backwards. An update whose status.timestamp is older than the stored
   one is dropped, and a task that has reached a terminal state
@@ -23,13 +24,23 @@ Storage is one JSON file. Robustness properties:
   a task is stored, only its most recent entries are kept and the
   oldest are dropped. The cap bounds ledger growth for tasks that are
   continued many times.
-- Processed-nonce entries, message-index entries, outgoing records
-  and TASKS all carry a timestamp and are pruned on save once older
-  than RETENTION_DAYS (a task's clock is its last update). The
-  retention (32 days) deliberately covers the sentAt freshness span
-  (30 days into the past plus 1 day of tolerated future skew), so a
-  nonce can never be pruned while a mail carrying it could still pass
-  the freshness check. Legacy entries without a timestamp are kept.
+- Processed-nonce entries, message-index entries and outgoing
+  records carry a timestamp and are pruned on save once older than
+  RETENTION_DAYS. Tasks carry a last-update time too, but only a
+  task in a TERMINAL state is ever pruned by age: a non-terminal
+  task (WORKING, INPUT_REQUIRED, AUTH_REQUIRED, ...) may be resumed
+  however late, so pruning it would silently destroy work its owner
+  still expects to continue. The retention (32 days) deliberately
+  covers the sentAt freshness span (30 days into the past plus 1 day
+  of tolerated future skew), so a nonce can never be pruned while a
+  mail carrying it could still pass the freshness check. Legacy
+  entries without a timestamp are kept.
+- The file carries a format stamp ("format": FORMAT_VERSION). The
+  migration from the legacy flat "<peer>:<id>" key layout runs ONLY
+  when the stamp is absent — exactly once — and the stamp is written
+  as part of that same save. Tasks that arrive through the migration
+  (or that predate task update times) are given the migration time
+  as the start of their retention clock.
 - The nonce check-and-set is a single locked operation
   (claim_processed), so two concurrent receivers cannot both pass the
   replay check for the same nonce. A claim can be released
@@ -49,6 +60,8 @@ from datetime import datetime, timedelta, timezone
 
 RETENTION_DAYS = 32
 MAX_TASK_HISTORY = 200  # stored history entries kept per task (newest)
+FORMAT_VERSION = 2  # ledger file format stamp; migration runs once,
+# only while this stamp is absent (see _refresh)
 TERMINAL_STATES = {
     "TASK_STATE_COMPLETED",
     "TASK_STATE_FAILED",
@@ -81,7 +94,8 @@ def _now_iso() -> str:
 class Ledger:
     def __init__(self, path: str):
         self.path = path
-        self.data = {"tasks": {}, "task_times": {}, "processed": {},
+        self.data = {"format": FORMAT_VERSION,
+                     "tasks": {}, "task_times": {}, "processed": {},
                      "messages": {}, "outgoing": {}}
         with self._locked():
             self._refresh()
@@ -105,7 +119,15 @@ class Ledger:
             self.data.setdefault("processed", {})
             self.data.setdefault("messages", {})
             self.data.setdefault("outgoing", {})
-            self._migrate_flat_keys()
+            if self.data.get("format") != FORMAT_VERSION:
+                # No format stamp: this file predates the stamp, so
+                # the legacy-layout migration runs — this once. The
+                # stamp is written in the same save, so no later load
+                # ever migrates again (a stamped file is authoritative
+                # as-is, even if a key in it happens to contain ":").
+                self._migrate_flat_keys()
+                self.data["format"] = FORMAT_VERSION
+                self._save()
 
     def _migrate_flat_keys(self):
         """Move legacy flat "<peer>:<id>" entries into the nested
@@ -138,6 +160,20 @@ class Ledger:
                 peer, _, nonce = key.partition(":")
                 processed.setdefault(peer, {})[nonce] = value
                 del processed[key]
+        # Tasks that arrive through this migration — and any stored
+        # task that predates task update times — have no retention
+        # clock. Give them one, starting at the migration time, so
+        # the pruning rule applies to them on the same terms as to
+        # every other task (terminal ones age out from here;
+        # non-terminal ones are never pruned, stamp or not).
+        times = self.data["task_times"]
+        for peer, scope in self.data["tasks"].items():
+            if not isinstance(scope, dict):
+                continue
+            peer_times = times.setdefault(peer, {})
+            for task_id in scope:
+                if task_id not in peer_times:
+                    peer_times[task_id] = _now_iso()
 
     def _save(self):
         """Persist. Caller must hold the lock."""
@@ -167,10 +203,21 @@ class Ledger:
         for peer in list(times):
             for task_id, at in list(times[peer].items()):
                 ts = _parse_ts(at)
-                if ts is not None and ts < cutoff:
-                    del times[peer][task_id]
-                    if peer in tasks:
-                        tasks[peer].pop(task_id, None)
+                if ts is None or ts >= cutoff:
+                    continue
+                task = tasks.get(peer, {}).get(task_id)
+                if task is not None:
+                    state, _ = _status_of(task)
+                    if state not in TERMINAL_STATES:
+                        # A non-terminal task is never pruned: its
+                        # owner may resume it however late (a task
+                        # parked in INPUT_REQUIRED for a month is
+                        # still continuable). Only finished work
+                        # ages out of the ledger.
+                        continue
+                del times[peer][task_id]
+                if peer in tasks:
+                    tasks[peer].pop(task_id, None)
             if not times[peer]:
                 del times[peer]
 

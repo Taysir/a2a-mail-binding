@@ -1,35 +1,34 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.5 #op:SendMessage #task:- #ctx:vec-ctx-6
+Subject: #a2a:v0.1.0-alpha.6 #op:SendMessage #task:- #ctx:-
 Message-ID: <vector-06@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from alice (context vec-ctx-6).
-no id
+A2A SendMessage from alice (missing messageId).
 
 ---A2A-JSON---
 {
-  "binding": "tag:example.com,2026:a2a-mail-binding",
-  "version": "0.1.0-alpha.5",
+  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mai=
+l-binding",
+  "version": "0.1.0-alpha.6",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
   "nonce": "vector-06-nonce",
-  "sentAt": "2026-12-04T00:00:00+00:00",
+  "sentAt": "2026-12-04T05:53:18.652295+00:00",
   "request": {
     "message": {
       "role": "ROLE_USER",
-      "contextId": "vec-ctx-6",
       "parts": [
         {
-          "text": "no id"
+          "text": "no id here"
         }
       ]
     }
   },
-  "sig": "q5V0mC4X1z7OnLvjkH4mEI0w4L6PtwLbRyp0ayEOwTA1Sw99ohRxGtMW+t1FkDxt5Nn=
-xS3uG/tputKNt6iPRAg=3D=3D"
+  "sig": "IjASrAQgJ6VsbsZuKquZeXbcU4GORAnEyz6sI78AQOwQxJcivUudkPSTdpruVcLyJ9E=
+g2FLMH6XlGxWGGMUgCg=3D=3D"
 }
 ---END A2A---

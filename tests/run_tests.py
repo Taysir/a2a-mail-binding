@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.5. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.6. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -956,10 +956,10 @@ def t_compose_message_id_recovery():
     assert r1 and "#op:TaskResult" in r1[0]
     task_id = envelope.parse_body(r1[1])["task"]["id"]
     # ... the reply is lost in transit; alice re-sends the same message.
-    # A re-send must reproduce the same request — same messageId AND
-    # the same contextId: since alpha.6 (5) the receiver hashes the
-    # request, and the same messageId carrying a different request is
-    # refused with -32602 instead of answered with the stored task.
+    # A re-send must reproduce the same message — same messageId AND
+    # the same contextId: since alpha.6 (5) the receiver fingerprints
+    # the message, and the same messageId carrying a different message
+    # is refused with -32602 instead of answered with the stored task.
     s2, body2 = a.compose_send_message("bob", "recover me",
                                        context_id="ctx-recover", message_id="m-recover-1")
     assert s2 != s or body2 != body  # fresh nonce: a new mail, the same message
@@ -1210,6 +1210,9 @@ def t_task_history_cap_and_task_pruning():
     # MAX_TASK_HISTORY entries, the newest kept; (ii) tasks themselves
     # are pruned once their last update is older than the retention
     # (32 days), like the other ledger maps.
+    # 0.1.0-alpha.6 (D): the pruning of (ii) applies ONLY to tasks in
+    # a terminal state. A non-terminal task is never pruned by age —
+    # its owner may resume it however late.
     import json as _json
     from datetime import timedelta
     from a2a_mail import Ledger
@@ -1217,7 +1220,7 @@ def t_task_history_cap_and_task_pruning():
     path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
     led = Ledger(path)
     now = datetime.now(timezone.utc)
-    big = {"id": "t-big", "status": {"state": "TASK_STATE_WORKING",
+    big = {"id": "t-big", "status": {"state": "TASK_STATE_COMPLETED",
            "timestamp": now.isoformat()},
            "history": [{"messageId": f"m-{i}"} for i in range(MAX_TASK_HISTORY + 25)]}
     led.put_task(big, peer="alice")
@@ -1225,16 +1228,21 @@ def t_task_history_cap_and_task_pruning():
     assert len(stored["history"]) == MAX_TASK_HISTORY
     assert stored["history"][0]["messageId"] == "m-25"  # the oldest were dropped
     assert stored["history"][-1]["messageId"] == f"m-{MAX_TASK_HISTORY + 24}"
-    # backdate the task's last update beyond the retention, in the file
+    # a live (non-terminal) task stored alongside, also backdated below
+    led.put_task({"id": "t-live", "status": {"state": "TASK_STATE_INPUT_REQUIRED",
+                  "timestamp": now.isoformat()}}, peer="alice")
+    # backdate both tasks' last update beyond the retention, in the file
     old = (now - timedelta(days=33)).isoformat()
     with open(path, encoding="utf-8") as f:
         raw = _json.load(f)
     raw["task_times"]["alice"]["t-big"] = old
+    raw["task_times"]["alice"]["t-live"] = old
     with open(path, "w", encoding="utf-8") as f:
         _json.dump(raw, f)
     led2 = Ledger(path)
     led2.mark_processed("alice", "fresh-nonce", "SendMessage")  # save triggers prune
-    assert led2.get_task("t-big", peer="alice") is None
+    assert led2.get_task("t-big", peer="alice") is None       # terminal: pruned
+    assert led2.get_task("t-live", peer="alice") is not None  # non-terminal: kept
     # a recently updated task survives the same prune cycle
     led2.put_task({"id": "t-new", "status": {"state": "TASK_STATE_WORKING",
                    "timestamp": now.isoformat()}}, peer="alice")
@@ -1321,6 +1329,232 @@ def t_handler_unspecified_state_is_failure():
     assert r2 and "#op:TaskResult" in r2[0]
 
 
+def t_compose_id_trailing_newline_rejected():
+    # 0.1.0-alpha.6 (A): the id check must not let a TRAILING newline
+    # through. Python's "$" anchor also matches just before a final
+    # newline, so the alpha.6 pattern ^[A-Za-z0-9._~-]+$ accepted
+    # "ctx\n" — and the newline then travelled into the subject line,
+    # exactly the header-injection shape Section 3.1 exists to stop.
+    # The check is a fullmatch now.
+    from a2a_mail.binding import _validate_id
+    for bad in ("ctx\n", "task\n", "m\n", "ctx\r\n", "a\nb", "ctx\n\n"):
+        try:
+            _validate_id(bad, "contextId")
+            raise AssertionError(f"newline-carrying id accepted: {bad!r}")
+        except BindingError:
+            pass
+    a, b = fresh_pair()
+    bad_calls = [
+        lambda: a.compose_send_message("bob", "x", context_id="ctx\n"),
+        lambda: a.compose_send_message("bob", "x", task_id="task\n"),
+        lambda: a.compose_send_message("bob", "x", message_id="m\n"),
+        lambda: a.compose_get_task("bob", "task\n"),
+    ]
+    for call in bad_calls:
+        try:
+            call()
+            raise AssertionError("compose accepted a trailing-newline id")
+        except BindingError:
+            pass
+    # a well-formed id still composes, and no composed subject ever
+    # contains a raw newline inside a tag value
+    ok = a.compose_send_message("bob", "x", context_id="ctx-ok")
+    assert "#ctx:ctx-ok" in ok[0]
+
+
+def t_resend_differing_only_in_configuration_is_same_request():
+    # 0.1.0-alpha.6 (B): the idempotency fingerprint covers the
+    # message-defining content only (messageId, contextId, taskId,
+    # parts). A re-send that merely restates configuration
+    # (historyLength) or adds metadata is the SAME request and is
+    # answered with the stored task; the alpha.6 whole-request hash
+    # refused such re-sends with -32602.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "fingerprint result"
+
+    a, b = fresh_pair(handler=handler)
+    req1 = {"message": {"messageId": "m-fp", "role": "ROLE_USER",
+                        "contextId": "ctx-fp", "parts": [{"text": "same text"}]}}
+    block1 = signed_block(a, "SendMessage", nonce="n-fp-1", request=req1)
+    r1 = b.receive(envelope.build_subject("SendMessage", "", "ctx-fp"),
+                   envelope.build_body("x", block1))
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    # re-send: same message, but configuration and metadata added
+    req2 = {"message": {"messageId": "m-fp", "role": "ROLE_USER",
+                        "contextId": "ctx-fp", "parts": [{"text": "same text"}]},
+            "configuration": {"historyLength": 0},
+            "metadata": {"trace": "abc"}}
+    block2 = signed_block(a, "SendMessage", nonce="n-fp-2", request=req2)
+    r2 = b.receive(envelope.build_subject("SendMessage", "", "ctx-fp"),
+                   envelope.build_body("x", block2))
+    assert r2 and "#op:TaskResult" in r2[0], r2
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 1, "configuration-only difference re-executed the handler"
+    # ... while a difference in the message content itself is still
+    # a reuse of the id and still refused (existing rule, unchanged)
+    req3 = {"message": {"messageId": "m-fp", "role": "ROLE_USER",
+                        "contextId": "ctx-fp", "parts": [{"text": "OTHER text"}]},
+            "configuration": {"historyLength": 0}}
+    block3 = signed_block(a, "SendMessage", nonce="n-fp-3", request=req3)
+    r3 = b.receive(envelope.build_subject("SendMessage", "", "ctx-fp"),
+                   envelope.build_body("x", block3))
+    assert r3 and "#op:Error" in r3[0]
+    assert a.receive(*r3) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 1
+
+
+def t_crash_recovery_verifies_history_content():
+    # 0.1.0-alpha.6 (C): the crash-recovery history search must
+    # cross-check CONTENT, not just the messageId. If the committed
+    # task's history carries the messageId with DIFFERENT parts, the
+    # re-send is a reuse of the id: it is refused with -32602, the
+    # handler does not run, the stored task is NOT handed out, and —
+    # the alpha.6 defect — no index entry is written recording the
+    # new request's fingerprint against the found task.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-other", "contextId": "ctx-c2",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-shared", "role": "ROLE_USER",
+                              "parts": [{"text": "the original ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-shared", "role": "ROLE_USER",
+                       "contextId": "ctx-c2",
+                       "parts": [{"text": "a DIFFERENT ask"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-c2-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-c2"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 0, "handler ran on an unverified history match"
+    assert b.ledger.get_message("alice", "m-shared") is None, \
+        "an index entry was written from the unverified match"
+
+
+def t_input_required_task_survives_retention_and_resumes():
+    # 0.1.0-alpha.6 (D), binding level: a task parked in
+    # INPUT_REQUIRED for longer than the retention (33 days) is NOT
+    # pruned — non-terminal tasks never are — and a continuation
+    # still resumes it instead of answering TaskNotFoundError.
+    import a2a.types as at
+    import json as _json
+    from datetime import timedelta
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def handler(msg, existing_task=None):
+        if existing_task is None:
+            ts = Timestamp()
+            ts.FromDatetime(datetime.now(timezone.utc))
+            return at.Task(status=at.TaskStatus(
+                state=at.TaskState.TASK_STATE_INPUT_REQUIRED, timestamp=ts),
+                history=[msg])
+        return "resumed after a long wait"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "a slow question")
+    r1 = b.receive(s, body)
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert envelope.parse_body(r1[1])["task"]["status"]["state"] == \
+        "TASK_STATE_INPUT_REQUIRED"
+    # backdate the task's last update 33 days in the ledger file,
+    # then force save cycles (each save prunes what may be pruned)
+    path = b.ledger.path
+    with open(path, encoding="utf-8") as f:
+        raw = _json.load(f)
+    raw["task_times"]["alice"][task_id] = \
+        (datetime.now(timezone.utc) - timedelta(days=33)).isoformat()
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(raw, f)
+    b.ledger.mark_processed("alice", "prune-trigger", "SendMessage")
+    assert b.ledger.get_task(task_id, peer="alice") is not None, \
+        "a non-terminal task was pruned by age"
+    s2, body2 = a.compose_send_message("bob", "here is the input",
+                                       task_id=task_id)
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0], r2
+    assert envelope.parse_body(r2[1])["task"]["status"]["state"] == \
+        "TASK_STATE_COMPLETED"
+
+
+def t_ledger_format_stamp_migrates_once():
+    # 0.1.0-alpha.6 (E): the ledger file carries a format stamp. The
+    # legacy flat-key migration runs only while the stamp is absent —
+    # exactly once — and tasks that arrive through it (or predate
+    # task update times) get the migration time as their clock start.
+    import json as _json
+    from a2a_mail import Ledger
+    from a2a_mail.ledger import FORMAT_VERSION
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    now = datetime.now(timezone.utc).isoformat()
+    legacy = {"tasks": {"alice:task-7": {"id": "task-7", "status": {
+                  "state": "TASK_STATE_COMPLETED", "timestamp": now}}},
+              "processed": {}, "messages": {}, "outgoing": {}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(legacy, f)
+    led = Ledger(path)
+    assert led.get_task("task-7", peer="alice") is not None  # migrated
+    with open(path, encoding="utf-8") as f:
+        raw = _json.load(f)
+    assert raw.get("format") == FORMAT_VERSION, "stamp was not written"
+    assert raw["task_times"]["alice"]["task-7"], \
+        "migrated task got no retention clock"
+    # a stamped file is authoritative as-is: a flat-looking key that
+    # appears later is NOT migrated on the next load
+    raw["tasks"]["alice:task-8"] = {"id": "task-8", "status": {
+        "state": "TASK_STATE_COMPLETED", "timestamp": now}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(raw, f)
+    led2 = Ledger(path)
+    assert led2.get_task("task-8", peer="alice") is None, \
+        "migration ran again on a stamped file"
+    assert led2.get_task("task-7", peer="alice") is not None
+
+
+def t_task_result_unspecified_state_rejected():
+    # 0.1.0-alpha.6 (G): the client-side receive applies the same
+    # state rule as the server side (alpha.6 item 8): a TaskResult
+    # whose task has status.state missing — which the protobuf parser
+    # defaults to TASK_STATE_UNSPECIFIED — or explicitly UNSPECIFIED
+    # is not accepted and not stored.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "job for state test")
+    r1 = b.receive(s, body)
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    for label, task in (
+        ("explicit UNSPECIFIED",
+         {"id": task_id, "contextId": "ctx-st",
+          "status": {"state": "TASK_STATE_UNSPECIFIED"}, "history": []}),
+        ("missing status",
+         {"id": task_id, "contextId": "ctx-st", "history": []}),
+    ):
+        block = signed_block(b, "TaskResult", to="alice", nonce=f"n-g-{label}",
+                             task=task)
+        subject = envelope.build_subject("TaskResult", task_id, "ctx-st")
+        try:
+            a.receive(subject, envelope.build_body("x", block))
+            raise AssertionError(f"TaskResult with {label} accepted")
+        except BindingError as e:
+            assert "UNSPECIFIED" in str(e), (label, e)
+    # nothing was stored from the rejected results on alice's side
+    assert a.ledger.get_task(task_id, peer="bob") is None
+    # the genuine TaskResult for the same task is still accepted
+    assert a.receive(*r1) is None
+    assert a.ledger.get_task(task_id, peer="bob") is not None
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -1374,5 +1608,11 @@ if __name__ == "__main__":
     check("AUTH_REQUIRED task resumed by continuation", t_auth_required_resume)
     check("crash recovery by messageId with fresh nonce", t_crash_recovery_semantics)
     check("MIME base64 CTE without charset", t_mime_base64_without_charset)
+    check("compose id with trailing newline rejected", t_compose_id_trailing_newline_rejected)
+    check("re-send differing only in configuration/metadata is same request", t_resend_differing_only_in_configuration_is_same_request)
+    check("crash recovery verifies history content, no unverified index write", t_crash_recovery_verifies_history_content)
+    check("INPUT_REQUIRED task survives retention and resumes", t_input_required_task_survives_retention_and_resumes)
+    check("ledger format stamp migrates exactly once", t_ledger_format_stamp_migrates_once)
+    check("TaskResult with UNSPECIFIED/missing state rejected", t_task_result_unspecified_state_rejected)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

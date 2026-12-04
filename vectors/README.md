@@ -1,7 +1,7 @@
-# a2a-mail binding 0.1.0-alpha.5 test vectors
+# a2a-mail binding 0.1.0-alpha.6 test vectors
 
-Cases for the a2a-mail binding profile, version `0.1.0-alpha.5`
-(binding identifier `tag:example.com,2026:a2a-mail-binding` —
+Cases for the a2a-mail binding profile, version `0.1.0-alpha.6`
+(binding identifier `tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding` —
 a tag URI (RFC 4151), a name rather than a locator; see `../SPEC.md`),
 produced by running the reference implementation.
 Each case is a real `.eml` input plus the outcome a conforming

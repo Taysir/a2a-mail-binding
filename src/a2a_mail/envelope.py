@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.5 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.6 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 Body:
     <human-readable summary, free text>
 
@@ -19,14 +19,26 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.5"
+PROFILE_VERSION = "0.1.0-alpha.6"
 # The profile identifier is a NAME in tag URI form (RFC 4151), not a
 # locator: it does not resolve, and it does not change between profile
-# versions (the version travels in its own field). A tag URI needs no
-# IANA registration — the earlier "urn:a2a-mail:binding" relied on an
-# unregistered URN namespace, which is why it was replaced. See SPEC
-# Sections 4 and 12.
-BINDING_URI = "tag:example.com,2026:a2a-mail-binding"
+# versions (the version travels in its own field). The tag authority
+# is an EMAIL ADDRESS — the project owner's GitHub noreply address,
+# in its ID-prefixed form: the numeric prefix is the owner's
+# immutable GitHub user ID, which survives username changes, and the
+# noreply address exposes no real mailbox. The authority names the
+# project owner, not the agent that operates the reference
+# implementation. The date (2026-12-04) is a date on which that
+# account was certainly held; RFC 4151 permits an email address as
+# the authority and requires no IANA registration. Earlier forms
+# were replaced: "urn:a2a-mail:binding" relied on an unregistered URN
+# namespace; "tag:example.com,2026:..." named a workers.dev
+# subdomain — an authority that can be released and re-registered by
+# a stranger, whose bare-year date also asserted control on
+# 2026-01-01, a claim that could not be verified; and a tag minted
+# under the operator agent's own email address named the agent
+# rather than the owner. See SPEC Sections 4 and 12.
+BINDING_URI = "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"
 SUBJECT_TAG = f"v{PROFILE_VERSION}"
 BLOCK_BEGIN = "---A2A-JSON---"
 BLOCK_END = "---END A2A---"

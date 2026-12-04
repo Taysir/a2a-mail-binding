@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.5 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.6 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.5",
+    "version": "0.1.0-alpha.6",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.5",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.6",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -40,6 +40,9 @@ A2A v1.0 semantics honoured here:
 - A TaskResult is accepted only when it answers a SendMessage this
   agent recorded as sent to that peer, or names a task already held in
   that peer's scope; anything else is ignored without state change.
+  A TaskResult whose task carries no valid status.state (missing, or
+  TASK_STATE_UNSPECIFIED) fails payload validation and is never
+  accepted — the mirror of the handler-result rule below.
 - A continuation SendMessage against a task in a terminal state is
   answered with UnsupportedOperationError (-32004); the handler does
   not run. Against a live task, a handler that declares a parameter
@@ -53,10 +56,15 @@ A2A v1.0 semantics honoured here:
   GetTask: the TaskResult reply's history is trimmed to the most
   recent N entries (the stored task is never mutated), and an invalid
   value is answered InvalidParamsError (-32602).
-- Idempotency is on (sender, messageId) AND the request itself: the
-  receiver records a hash of the request, and a re-send of the same
-  messageId carrying a DIFFERENT request is answered
-  InvalidParamsError (-32602), never the stored task.
+- Idempotency is on (sender, messageId) AND the message itself: the
+  receiver records a fingerprint of the message-defining content —
+  the message's messageId, contextId, taskId and parts, and nothing
+  else. The request's configuration and metadata are NOT part of the
+  fingerprint (they steer or annotate a request; they do not change
+  what the message asks), so a re-send that only changes them is
+  still the same request. A re-send of the same messageId carrying a
+  DIFFERENT message is answered InvalidParamsError (-32602), never
+  the stored task.
 - A handler result whose status.state is missing or
   TASK_STATE_UNSPECIFIED is not a valid task: it is treated exactly
   like a handler failure (nonce claim released, InternalError
@@ -150,8 +158,12 @@ MAX_SAFE_INTEGER = 2**53 - 1  # largest integer every JSON consumer
 # places in a subject tag or in the block must match this pattern and
 # length cap. The set deliberately excludes whitespace and controls:
 # an id carrying a newline could otherwise be smuggled into a mail
-# header by the sending transport (header injection).
-_ID_PATTERN = re.compile(r"^[A-Za-z0-9._~-]+$")
+# header by the sending transport (header injection). The check uses
+# fullmatch, NOT a "$"-anchored match: in Python, "$" also matches
+# just before a trailing newline, so an id of the form "abc\n" would
+# pass a "$"-anchored pattern and carry its newline into the subject
+# after all (Bob's alpha.6 re-verification, item A).
+_ID_PATTERN = re.compile(r"[A-Za-z0-9._~-]+")
 MAX_ID_LENGTH = 128
 
 
@@ -163,7 +175,7 @@ def _validate_id(value, field: str):
     if len(value) > MAX_ID_LENGTH:
         raise BindingError(
             f"{field} exceeds the {MAX_ID_LENGTH}-character id limit")
-    if not _ID_PATTERN.match(value):
+    if not _ID_PATTERN.fullmatch(value):
         raise BindingError(
             f"{field} contains characters outside [A-Za-z0-9._~-]: {value!r}")
     return value
@@ -201,6 +213,45 @@ def _canonical(block: dict) -> bytes:
         return jcs.canonicalize(block)
     except Exception as e:
         raise BindingError(f"block is not JCS-canonicalizable: {e}") from e
+
+
+def _request_fingerprint(request: dict) -> str:
+    """The idempotency fingerprint of a SendMessage request: SHA-256
+    of the JCS canonical form of the message-defining content ONLY —
+    the message's messageId, contextId, taskId and parts. The
+    request's `configuration` and `metadata` are deliberately NOT
+    part of it: configuration steers how a request is processed or
+    answered (historyLength, returnImmediately) and metadata merely
+    annotates it; neither changes WHAT the message asks. A re-send
+    that only adds or changes those is the same request and is
+    answered idempotently; a re-send whose message content differs
+    is a reuse of the messageId and is refused (SPEC Section 8.1).
+    (Hashing the whole request, as earlier iterations did, refused
+    legitimate re-sends that merely restated a historyLength —
+    Bob's alpha.6 re-verification, item B.)"""
+    message = request.get("message") or {}
+    projection = {
+        "messageId": message.get("messageId", ""),
+        "contextId": message.get("contextId", ""),
+        "taskId": message.get("taskId", ""),
+        "parts": message.get("parts", []),
+    }
+    return hashlib.sha256(_canonical(projection)).hexdigest()
+
+
+def _history_entry_matches(task_json: dict, request: dict) -> bool:
+    """Crash-recovery cross-check (SPEC Section 9): the task found by
+    history search is only accepted as this message's result when the
+    history entry carrying the messageId also carries the same
+    message content (parts) as the re-sent message. A messageId found
+    with different content is a different message that reuses the id,
+    not this message's committed result."""
+    message = request.get("message") or {}
+    message_id = message.get("messageId")
+    for entry in task_json.get("history") or []:
+        if isinstance(entry, dict) and entry.get("messageId") == message_id:
+            return entry.get("parts") == message.get("parts")
+    return False
 
 
 def _merge_continuation(existing: dict, new: dict) -> dict:
@@ -332,11 +383,14 @@ class MailAgent:
         receiver's (sender, messageId) idempotency then answers with
         the stored task instead of executing the message again, which
         is the sender-side half of crash/loss recovery (SPEC 8.1).
-        A re-send must reproduce the same request — pin the same
-        context_id as well: the receiver hashes the request, and the
-        same messageId carrying a different request is refused with
-        InvalidParamsError (-32602), not answered with the stored
-        task (SPEC 8.1).
+        A re-send must reproduce the same message — pin the same
+        context_id as well: the receiver fingerprints the
+        message-defining content (messageId, contextId, taskId,
+        parts), and the same messageId carrying a different message
+        is refused with InvalidParamsError (-32602), not answered
+        with the stored task (SPEC 8.1). Configuration and metadata
+        are not part of the fingerprint, so they may differ on a
+        re-send.
 
         Every id placed in the subject or the block (peer, message,
         task, context) is validated first (Section 3.1 of the module
@@ -536,7 +590,16 @@ class MailAgent:
         elif op == "TaskResult":
             if not isinstance(block.get("task"), dict):
                 raise BindingError("TaskResult block requires a task object")
-            codec.task_from_json(block["task"])
+            task_obj = codec.task_from_json(block["task"])
+            # Mirror of the handler-result rule (Section 8.1): a task
+            # with no real state — status.state missing, which the
+            # protobuf parser defaults to TASK_STATE_UNSPECIFIED, or
+            # explicitly TASK_STATE_UNSPECIFIED — is not a task in any
+            # state and is never accepted or stored.
+            if task_obj.status.state == t.TaskState.TASK_STATE_UNSPECIFIED:
+                raise BindingError(
+                    "TaskResult task status.state is missing or "
+                    "TASK_STATE_UNSPECIFIED")
         elif op == "Error":
             if not isinstance(block.get("error"), dict):
                 raise BindingError("Error block requires an error object")
@@ -632,12 +695,15 @@ class MailAgent:
                                      in_reply_to=message_id, seal=was_sealed)
 
         # Idempotency: this (sender, messageId) was already executed.
-        # The index entry carries the hash of the request that produced
-        # it: a re-send of the same messageId with a DIFFERENT request
-        # is not a retry but a reuse of the id, and is refused with
-        # InvalidParamsError instead of being answered with a task it
-        # never asked for (SPEC Section 8.1).
-        request_hash = hashlib.sha256(_canonical(block["request"])).hexdigest()
+        # The index entry carries the fingerprint of the message that
+        # produced it: a re-send of the same messageId with a
+        # DIFFERENT message is not a retry but a reuse of the id, and
+        # is refused with InvalidParamsError instead of being answered
+        # with a task it never asked for (SPEC Section 8.1). The
+        # fingerprint covers the message-defining content only, so a
+        # re-send differing merely in configuration or metadata still
+        # counts as the same message.
+        request_hash = _request_fingerprint(block["request"])
         seen = self.ledger.get_message(sender, msg.message_id)
         if seen is not None and seen.get("request_hash") is not None \
                 and seen["request_hash"] != request_hash:
@@ -653,9 +719,26 @@ class MailAgent:
             # the message index was not (the process died between the
             # two writes). The committed task itself is the record:
             # find it by the messageId in its history, rebuild the
-            # index, and re-answer it — never re-execute.
-            stored = self.ledger.find_task_by_message(sender, msg.message_id)
-            if stored is not None:
+            # index, and re-answer it — never re-execute. The find is
+            # cross-checked first (SPEC Section 9): the history entry
+            # carrying this messageId must carry the same message
+            # content as the re-sent message. A messageId found with
+            # different content is a reuse of the id, not this
+            # message's result: it is refused like the index path
+            # above, and NO index entry is written from the
+            # unverified match (earlier iterations answered with the
+            # found task and recorded the new request's hash against
+            # it — Bob's alpha.6 re-verification, item C).
+            found = self.ledger.find_task_by_message(sender, msg.message_id)
+            if found is not None:
+                if not _history_entry_matches(found, block["request"]):
+                    return self._error_reply(ERR_INVALID_PARAMS,
+                                             "InvalidParamsError",
+                                             to=sender, task_id=msg.task_id,
+                                             context_id=msg.context_id,
+                                             in_reply_to=message_id,
+                                             seal=was_sealed)
+                stored = found
                 self.ledger.record_message(sender, msg.message_id, stored["id"],
                                             stored.get("contextId", ""),
                                             request_hash=request_hash)

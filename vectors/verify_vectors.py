@@ -1,4 +1,4 @@
-"""Replay the a2a-mail binding 0.1.0-alpha.4 test vectors against the
+"""Replay the a2a-mail binding 0.1.0-alpha.6 test vectors against the
 reference implementation and check that every outcome matches
 manifest.json.
 
