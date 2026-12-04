@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.10. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.11. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -2118,6 +2118,92 @@ def t_legacy_fingerprint_entry_with_different_content_still_rejected():
         legacy_hash, "an unverified re-send rewrote the stored fingerprint"
 
 
+def t_legacy_fingerprint_entry_with_different_task_id_rejected():
+    # 0.1.0-alpha.11: the fingerprint-mismatch fallback applies the
+    # FULL identity of SPEC Section 8.1 — messageId, taskId, role
+    # and parts — not content alone. The alpha.5 cross-check
+    # compared only role and parts, so a re-send that differed from
+    # the recorded message ONLY in the taskId it named was answered
+    # with the stored task, where the fingerprint (which covers the
+    # taskId) would have refused it — a regression from alpha.4
+    # (Bob's 0.1.0-alpha.10 re-verification). Now such a re-send
+    # is -32602, the handler does not run, and the stored
+    # fingerprint is NOT rewritten: the entry heals only for a
+    # re-send the cross-check verifies in full.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "original result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "same text",
+                                     context_id="ctx-legacy3",
+                                     message_id="m-legacy3")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    entry = b.ledger.get_message("alice", "m-legacy3")
+    legacy_hash = _legacy_fingerprint(envelope.parse_body(body)["request"])
+    b.ledger.record_message("alice", "m-legacy3", task_id,
+                            entry.get("context_id", ""),
+                            request_hash=legacy_hash)
+    # Same messageId, same content — but naming a different task.
+    s2, body2 = a.compose_send_message("bob", "same text",
+                                       context_id="ctx-legacy3",
+                                       message_id="m-legacy3",
+                                       task_id="some-other-task")
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:Error" in r2[0], r2
+    assert a.receive(*r2) is None
+    assert a.last_error["code"] == -32602
+    assert a.last_error["message"] == "InvalidParamsError"
+    assert calls["n"] == 1, "taskId-mismatched re-send was executed"
+    assert b.ledger.get_message("alice", "m-legacy3")["request_hash"] == \
+        legacy_hash, "a taskId-mismatched re-send rewrote the stored fingerprint"
+
+
+def t_crash_recovery_rejects_different_task_id():
+    # 0.1.0-alpha.11, the recovery side of the same rule: with the
+    # message index lost, the history cross-check enforces the
+    # taskId component of the identity as well. A re-send whose
+    # messageId, role and parts all match the committed history
+    # entry but that names a DIFFERENT taskId than the committed
+    # task's id is not that task's message: it is refused -32602,
+    # the handler does not run, and no index entry is written from
+    # the unverified match. (A re-send naming NO taskId is judged
+    # on content alone and still recovers — see the crash-recovery
+    # tests above, whose re-sends name none.)
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-taskid", "contextId": "ctx-t6",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-t6", "role": "ROLE_USER",
+                              "parts": [{"text": "the ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-t6", "role": "ROLE_USER",
+                       "taskId": "another-task",
+                       "contextId": "ctx-t6",
+                       "parts": [{"text": "the ask"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-t6-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "another-task",
+                                             "ctx-t6"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0], reply
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 0, "handler ran on a taskId-mismatched recovery match"
+    assert b.ledger.get_message("alice", "m-t6") is None, \
+        "an index entry was written from the unverified match"
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2190,5 +2276,7 @@ if __name__ == "__main__":
     check("crash recovery with a different contextId answers the stored task", t_crash_recovery_with_different_context_id)
     check("legacy fingerprint entry heals on re-send via history cross-check", t_legacy_fingerprint_entry_heals_on_resend)
     check("legacy fingerprint entry with different content stays -32602", t_legacy_fingerprint_entry_with_different_content_still_rejected)
+    check("legacy fingerprint entry with a different taskId stays -32602, no heal", t_legacy_fingerprint_entry_with_different_task_id_rejected)
+    check("crash recovery rejects a different taskId", t_crash_recovery_rejects_different_task_id)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

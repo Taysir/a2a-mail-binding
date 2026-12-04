@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.10 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.11 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.10 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.11 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -37,7 +37,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-alpha.11",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -82,7 +82,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.10", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.11", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -183,8 +183,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 71 items pass (2026-12-04, after the
-  0.1.0-alpha.10 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 73 items pass (2026-12-04, after the
+  0.1.0-alpha.11 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -274,6 +274,25 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.11 (2026-12-04, resolving Bob's 1 new finding from the previous version's re-verification)
+
+- The history cross-check (`_history_entry_matches`) was not looking
+  at the taskId, so through the fallback added in 0.1.0-alpha.10 a
+  re-send differing only in taskId was being accepted with the saved
+  task instead of -32602 (a regression from 0.1.0-alpha.9, and
+  inconsistent with the identity definition of SPEC §8.1 —
+  messageId / taskId / role / parts). A taskId check was added to the
+  history cross-check: when a re-send carries a taskId and it differs
+  from the id of the task it is matched against (the task holding
+  that messageId in its history), it is not a match. A re-send
+  without a taskId is judged on content alone (role and parts), as
+  before. The check applies on both the fallback path and the
+  index-lost recovery path, so the §8.1 identity holds uniformly
+  regardless of path. The fingerprint rewrite (self-healing) happens
+  only when this check passes. SPEC §8.1 and §9 now state that the
+  fallback is a content cross-check and waives no component of the
+  identity
 
 ## Changes in 0.1.0-alpha.10 (2026-12-04, resolving Bob's remaining item from the previous version's re-verification)
 
@@ -638,7 +657,7 @@ References can be specified, and a handler can return a complete Task
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.10, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.11, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

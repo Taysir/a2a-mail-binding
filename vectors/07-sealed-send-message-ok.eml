@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.10 #op:Sealed #task:-
+Subject: #a2a:v0.1.0-alpha.11 #op:Sealed #task:-
  #ctx:77777777-8888-4999-8aaa-bbbbbbbbbbbb
 Message-ID: <vector-07@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
@@ -15,17 +15,17 @@ hown here]
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.10",
-  "sealed": "UYRUjEbZJNNsBOfrM7x/sieo4WDrd2Zq70dqqVMlCX9D85rgUexQdxAIOQj7dma7=
-4GWJ8ppASk9uJBvdHn2hVj6wImQGDmFBIEITll5oPxqXAOh5NhbuXL/DkNV/7c+mzEH5ehrXtmx60=
-RWZCmeXigjVV8B+l8aGZRspucoq81w1pskU/aUEmLK8iprF86Q+TR3EeNDghRPXRX8vQlyMt1uSKH=
-herXjZq65kOlp4BK6mo80JEpJxnHkLTfPFBwqHOPxgFJejhH1boZL80KUi5b6perOPEF+aTPHCflp=
-gQg7pxM+A55cyqvqlSiGH3aF6FLO5FvhLRcZ7l/VWQKtnoclqVdW6hSQoJq/9Jfu4s0+OKkISPcdN=
-BPF3ZMbF0DeHc4RUp4rYRbSzmWcBUzUAfnElPvp9L67cuN1kQ8+BB1hd8Or4ZD2X+VX1Aqd9WT4Cw=
-FM2g6nRsaknIef2cveDASCbpML731pPvg/cCFlEQMdsZ7YmBUdOosqDL36bFHwtqLbiDdyKFFyc6R=
-Tm9I9VfHmh48UinAafqBjkn40LoXKJWAX4hLavoh/JPtWyN98teJou9i5Jg1pu8RaFe6rMDkuslrZ=
-s8DiotsUSQgcmcpide1SFExQcsLwG9vzXbbY2q89JIEEXvEziQngO0MDx+IqWP45p359tHbQLY6+k=
-XjGWzPeT1zJgq4RYUxZz+LPIpD5D8fvnWdqPRBU/HPdF1srvuWP1XtQpaFVZHpGARsI6mP2n5Ysbk=
-0i2RU6XXjUC93zk"
+  "version": "0.1.0-alpha.11",
+  "sealed": "eT5gDPeZRzKA4k8DtylzzKIIVJ6sHLT+ENi8fmdixSJ2dUDRDDv1lx+p07mMfALg=
+6IfSMg08+gl9xUYZH9DFbgFEKC9XSK9AwlHnzpelcxrY1jISqRltoFrA8/1fP0vkkf9mQr2gqzZLv=
+s8IGPfceNvePgVbKkgZ9FzCwd2OpisTuPeepx11CD8azU3q5Oj8/VgoCM5/OGU7rIJa+0Za7NN/r6=
+Y63f3b0K1eHqc2F1oSeuQ57zRZE5Qzjnurve1ER+IPDPyCTDmjGUNhkNC93b27uCgK4Tmdqbo6anF=
+1IV51pBpsF7nmrhHy9JmdM7tHu25E8F8XsnsSfvDpnBUFF9AMed4nftmiPG1o/vbkH5W3TshCekyu=
+5U9K0+Q7BI/G7mqcxWNHQeGTncy9LjWVG5Qa7SBdUW9hdhzdGrFw79IbD+Imba15SyJEzEYvk3FKh=
+kINPj4f6RTwJGtrtMjqwi1tj5ulaFPCtz2R1dlYe//wJL9OVhInUGRGw79xFAyrP5hXmffGYCnE26=
+L3zKgfbVOFBQs5zhOIu09nFlKCjbNLOTKUK5icq1eq84Agh68LQsgAeWxNpUUj5dRlIV5XQG+QSKX=
+lIMH9mIGOdF8SUm58p/qM94ivNrSnMmuVyxE0gdRCzWTeaviREgDmTv9/zIp0tUpugZLZRXYauevZ=
+4UDssiwaFmfbvpDbYYnSnMnYC0r3AFPipOBHYPFeq+IDR1IfaiVh/aX/qBgq/kBF7vFHIjZceX5z4=
+pvv36/eDiJ+UkI9"
 }
 ---END A2A---

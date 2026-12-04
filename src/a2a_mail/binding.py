@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.10 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.11 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.10",
+    "version": "0.1.0-alpha.11",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.10",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.11",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -281,7 +281,9 @@ def _request_fingerprint(request: dict) -> str:
     under an older projection of this function, so `_on_send_message`
     falls back to the history cross-check and, on a content match,
     rewrites the stored fingerprint in the current form
-    (0.1.0-alpha.10)."""
+    (0.1.0-alpha.10). The cross-check enforces the same identity this
+    projection defines — including the taskId, which it checks
+    against the candidate task's own id (0.1.0-alpha.11)."""
     message = request.get("message") or {}
     projection = {
         "messageId": message.get("messageId", ""),
@@ -335,9 +337,27 @@ def _history_entry_matches(task_json: dict, request: dict) -> bool:
     the same check here the two receiver paths disagreed — with the
     index lost, a re-send that flipped only the role was answered
     with the stored task (Bob's 0.1.0-alpha.7 re-verification,
-    item 2)."""
+    item 2).
+
+    The taskId is enforced here too (0.1.0-alpha.11): identity under
+    SPEC Section 8.1 is messageId, taskId, role and parts, and the
+    fingerprint covers the taskId — but the fingerprint-mismatch
+    fallback of 0.1.0-alpha.10 handed the decision to this cross-check
+    alone, which never looked at the taskId, so a re-send that
+    differed ONLY in the taskId it named was answered with the
+    stored task where the fingerprint path would have refused it
+    (a regression from 0.1.0-alpha.9, found in Bob's
+    0.1.0-alpha.10 re-verification). So: when the re-sent message
+    names a taskId, it must name THIS task — the one whose history
+    carries the messageId — or there is no match, on the fallback
+    path and on the crash-recovery path alike. A re-send that names
+    no taskId is judged on content alone, exactly as before (the
+    message that created a task names none)."""
     message = request.get("message") or {}
     message_id = message.get("messageId")
+    wanted_task_id = message.get("taskId") or ""
+    if wanted_task_id and wanted_task_id != task_json.get("id"):
+        return False
     try:
         wanted = _normalized_parts(message.get("parts"))
         wanted_role = _normalized_role(message)
@@ -865,6 +885,11 @@ class MailAgent:
         #   DIFFERENT message — refused with InvalidParamsError,
         #   never answered with a task it never asked for, and no
         #   index entry is written from the unverified match.
+        # The cross-check applies the full identity of Section 8.1,
+        # not content alone: a re-send that names a taskId other
+        # than the id of the task carrying the messageId does not
+        # match either (0.1.0-alpha.11) — the fallback is a content
+        # cross-check, not a waiver of the taskId component.
         # Either way the handler does not run, and the fallback sits
         # inside this same dispatch — under the nonce claim taken in
         # receive() — so it opens no double-execution window.
@@ -904,7 +929,9 @@ class MailAgent:
             # index, and re-answer it — never re-execute. The find is
             # cross-checked first (SPEC Section 9): the history entry
             # carrying this messageId must carry the same message
-            # content as the re-sent message. A messageId found with
+            # content as the re-sent message, and a taskId the
+            # re-send names must name the found task (0.1.0-alpha.11,
+            # as on the fallback path above). A messageId found with
             # different content is a reuse of the id, not this
             # message's result: it is refused like the index path
             # above, and NO index entry is written from the
