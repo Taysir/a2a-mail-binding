@@ -50,6 +50,8 @@ EXPECT = {
     "06-missing-message-id": "valid",  # rejected by an app-level check
     "07-sealed-send-message-ok": "sealed-valid",
     "08-replay-of-01": "valid",
+    "09-key-rotation-ok": "valid",  # verified against the kid's key set
+    "10-kid-names-other-key": "invalid",  # kid names set B, signed by set A
 }
 
 
@@ -82,9 +84,20 @@ def signature_valid(block: dict, keys: dict) -> bool:
     sig = block.get("sig")
     if sender not in keys or not sig:
         return False
+    verify_b64 = keys[sender]["sign_verify"]
+    kid = block.get("kid")
+    if kid is not None:
+        # The kid selects the sender's key set (SPEC Section 6):
+        # the signature is checked against the NAMED set's key.
+        for s in keys[sender].get("key_sets", []):
+            if s["kid"] == kid:
+                verify_b64 = s["sign_verify"]
+                break
+        else:
+            return False
     unsigned = {k: v for k, v in block.items() if k != "sig"}
     canonical = jcs.canonicalize(unsigned)
-    verify_key = VerifyKey(base64.b64decode(keys[sender]["sign_verify"]))
+    verify_key = VerifyKey(base64.b64decode(verify_b64))
     try:
         verify_key.verify(canonical, base64.b64decode(sig))
         return True

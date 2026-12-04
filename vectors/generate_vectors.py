@@ -100,7 +100,30 @@ def load_agents(tmp):
             if p_id != a_id and p_id != "mallory":  # mallory is never registered
                 agent.peers[p_id] = {"verify": k["sign_verify"],
                                      "box": k["box_public"]}
+    register_key_sets(agents, keys)
     return agents, keys
+
+
+def register_key_sets(agents, keys):
+    """Register each agent's ADDITIONAL key sets (the "key_sets" of
+    keys.json, 0.1.0-alpha.14) in the other agents' peer registries:
+    the entry becomes the primary (kid-less) set — marked current,
+    so sealing keeps targeting it — plus the kid'd sets."""
+    for a_id, agent in agents.items():
+        for p_id, k in keys.items():
+            if p_id == a_id or p_id == "mallory":
+                continue
+            sets = k.get("key_sets")
+            if not sets:
+                continue
+            agent.peers[p_id] = {
+                "verify": k["sign_verify"], "box": k["box_public"],
+                "current": True,
+                "keys": [{"kid": s["kid"], "verify": s["sign_verify"],
+                          "box": s["box_public"],
+                          "not_before": s.get("not_before"),
+                          "not_after": s.get("not_after")}
+                         for s in sets]}
 
 
 def to_eml(frm, to, subject, body, message_id):
@@ -202,6 +225,20 @@ MANIFEST = {
             "expected": {"outcome": "none"},
             "description": "Exact re-delivery of case 01 after it was processed. The nonce is already in the processed set: silently ignored, handler does NOT run again, no reply.",
         },
+        {
+            "id": "09-key-rotation-ok",
+            "file": "09-key-rotation-ok.eml",
+            "deliver_to": "bob",
+            "expected": {"outcome": "reply", "reply_op": "TaskResult"},
+            "description": "SendMessage signed with alice's SECOND key set (0.1.0-alpha.14 key rotation), naming it in the block's kid field (alice-key-2). The receiver's registry for alice holds both sets — the kid-less primary set and alice-key-2 (validity window 2026) — so the block verifies against the NAMED set and is executed.",
+        },
+        {
+            "id": "10-kid-names-other-key",
+            "file": "10-kid-names-other-key.eml",
+            "deliver_to": "bob",
+            "expected": {"outcome": "reject", "error_contains": "signature"},
+            "description": "The block names alice's second key set in kid but is signed with the FIRST set's key. The kid selects the verification key, the signature does not match that key, and the mail is rejected.",
+        },
     ],
 }
 
@@ -209,7 +246,7 @@ MANIFEST = {
 def main():
     pin_randomness()
     tmp = tempfile.mkdtemp(prefix="a2a-mail-generate-")
-    agents, _keys = load_agents(tmp)
+    agents, keys = load_agents(tmp)
     alice, bob, mallory = agents["alice"], agents["bob"], agents["mallory"]
 
     # 01 — plain SendMessage, fixed ids.
@@ -276,6 +313,42 @@ def main():
         message_id="77777777-0000-4000-8000-777777777777")
     write_eml("07-sealed-send-message-ok.eml", "alice@example.com",
               "bob@example.com", s7, b7, "vector-07")
+
+    # 09 — SendMessage signed with alice's SECOND key set, naming
+    # its kid (0.1.0-alpha.14). The signing agent is alice with the
+    # second set's keys and sign_kid set; its box keys are the
+    # primary set's (unused by this plain case).
+    kb = keys["alice"]["key_sets"][0]
+    alice_b = MailAgent(
+        "alice", kb["sign_private"], kb["sign_verify"],
+        keys["alice"]["box_private"], keys["alice"]["box_public"],
+        peers={"bob": {"verify": keys["bob"]["sign_verify"],
+                          "box": keys["bob"]["box_public"]}},
+        ledger=Ledger(os.path.join(tmp, "alice-b.json")),
+        sign_kid=kb["kid"])
+    s9, b9 = alice_b.compose_send_message(
+        "bob", "hello from alice's second key",
+        context_id="99999999-8888-4777-8666-555555555555",
+        message_id="12121212-3434-4565-8787-909090909090")
+    write_eml("09-key-rotation-ok.eml", "alice@example.com",
+              "bob@example.com", s9, b9, "vector-09")
+
+    # 10 — the block NAMES the second key set in kid but is signed
+    # with the FIRST set's key: the kid selects the verification
+    # key, so the signature does not verify.
+    block10 = signed_block(alice, {
+        "op": "SendMessage", "to": "bob", "nonce": "vector-10-nonce",
+        "sentAt": _tick().isoformat(), "kid": kb["kid"],
+        "request": {"message": {"messageId": "vector-10-msg",
+                                "role": "ROLE_USER",
+                                "parts": [{"text": "signed with the wrong key"}]}}})
+    write_eml("10-kid-names-other-key.eml", "alice@example.com",
+              "bob@example.com",
+              envelope.build_subject("SendMessage"),
+              envelope.build_body(
+                  "A2A SendMessage from alice (kid names the second "
+                  "key set; the signature is the first set's).", block10),
+              "vector-10")
 
     with open(os.path.join(HERE, "manifest.json"), "w",
               encoding="utf-8", newline="") as f:

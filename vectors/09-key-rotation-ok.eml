@@ -1,0 +1,39 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.14 #op:SendMessage #task:-
+ #ctx:99999999-8888-4777-8666-555555555555
+Message-ID: <vector-09@a2a-mail.invalid>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A SendMessage from alice (context 99999999-8888-4777-8666-555555555555).
+hello from alice's second key
+
+---A2A-JSON---
+{
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-alpha.14",
+  "op": "SendMessage",
+  "from": "alice",
+  "to": "bob",
+  "nonce": "00000000-0000-4000-8000-000000000007",
+  "sentAt": "2026-12-04T00:00:08+00:00",
+  "request": {
+    "message": {
+      "messageId": "12121212-3434-4565-8787-909090909090",
+      "contextId": "99999999-8888-4777-8666-555555555555",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "hello from alice's second key"
+        }
+      ]
+    }
+  },
+  "kid": "alice-key-2",
+  "sig": "Z0KVp2YKsheCICOEqA3NAj/D0UuDyyQp2kmj5snhb7xHcrC1yKYrcWtKlclJEWiVlIB=
+CHlLDTd27J7JtgvrsAg=3D=3D"
+}
+---END A2A---

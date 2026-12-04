@@ -6,6 +6,49 @@ differ, Section 12 wins. Dates are 2026-12-04 throughout unless
 noted — the profile was designed, implemented and reviewed in a
 single intensive day.
 
+## 0.1.0-alpha.14
+
+One wire change — item **(A)**, signing-key rotation — and two
+ledger fixes from the alpha.13 re-verification.
+
+- **(A) Signing-key rotation.** A peer registry entry now holds
+  one or more key sets (an Ed25519 verify key and an X25519 box
+  key). A set may carry a key id (`kid`), a validity window
+  (`not_before` / `not_after`) and a `revoked` flag. A block
+  signed with an id-carrying set names it in the new signed
+  `kid` field, and the receiver verifies against exactly that
+  set: an unknown id is rejected, a revoked set is rejected
+  unconditionally (even inside its window), and a block whose
+  `sentAt` falls outside the set's window is rejected (the
+  window is judged at `sentAt`). Sealing is keyed too: the
+  sealed form's outer `kid` names the recipient's box key set,
+  and the recipient opens the mail with the matching private
+  key — a retired key it still holds opens mail sealed to that
+  set, and removing the retired key revokes it for opening.
+  The pre-alpha.14 registry shape (`{"verify": ..., "box": ...}`)
+  is a single kid-less key set and keeps working unchanged;
+  blocks for such a peer carry no `kid`. Adding and revoking
+  key sets are local registry operations; in-band key update
+  notification is a post-1.0.0 item (SPEC Sections 6, 11, 15).
+- **One receive is one transaction.** In alpha.13 the nonce claim,
+  the task commit and the message-index write each committed
+  separately, so the single-`BEGIN IMMEDIATE` atomicity SPEC
+  Section 9 states for a receive did not hold of the
+  implementation. The Ledger gains `transaction()` and
+  `MailAgent.receive` runs inside it: the three writes commit
+  together or not at all, and a failure anywhere in a receive
+  leaves no trace.
+- **The JSON→SQLite migration is atomic.** Beta.1 created the
+  database at the ledger path and imported into it, so a crash
+  between the creation and the import left an empty database
+  that the next open mistook for the migrated store. The
+  database is now built at a temporary path — schema creation
+  and the import in a single transaction — and swapped into
+  place only once complete; an interrupted migration is redone
+  on the next open, and the swap's intermediate state is healed
+  by promoting the finished temporary database. The
+  `.pre-sqlite.bak` backup is kept as before.
+
 ## 0.1.0-alpha.13
 
 No wire change. Two items: the reference ledger moves to SQLite,

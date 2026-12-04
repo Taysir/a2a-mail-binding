@@ -1,9 +1,9 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.13. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.14. Run with the venv python."""
 import hashlib
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -2551,6 +2551,286 @@ def t_version_leading_zeros_rejected():
         pass
 
 
+# ---------- 0.1.0-alpha.14: key rotation (A) ----------
+
+def _make_keyset(kid):
+    return {"kid": kid, "sign": crypto.generate_signing_key(),
+            "box": crypto.generate_box_key()}
+
+
+def _pub_entry(sets, current_kid=None):
+    """A peer registry entry holding the given key sets (the set
+    named by current_kid, if any, is the sealing target)."""
+    return {"keys": [
+        {"kid": s["kid"], "verify": s["sign"][1], "box": s["box"][1],
+         **({"current": True} if s["kid"] == current_kid else {})}
+        for s in sets]}
+
+
+def _agent_with_keyset(agent_id, keyset, peer_id, peer_entry, tmp,
+                       handler=None, retired_box=None):
+    """An agent whose own key set is `keyset` (it signs and seals
+    under keyset's kid, and still opens mail sealed to the retired
+    box keys in retired_box, {kid: box_private})."""
+    return MailAgent(
+        agent_id, keyset["sign"][0], keyset["sign"][1],
+        keyset["box"][0], keyset["box"][1],
+        peers={peer_id: peer_entry},
+        ledger=Ledger(os.path.join(
+            tmp, f"{agent_id}-{keyset['kid']}.db")),
+        sign_kid=keyset["kid"], box_kid=keyset["kid"],
+        box_keys=retired_box or {},
+        **({"handler": handler} if handler else {}))
+
+
+def t_key_rotation_both_keysets_verify():
+    # (A): a peer holding two key sets verifies blocks signed with
+    # EITHER set; the block names the set it used in the signed kid
+    # field, and the signature must match THAT set's key — naming
+    # one set while signing with the other fails verification.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ck1, ck2 = _make_keyset("alice-k1"), _make_keyset("alice-k2")
+    pk = _make_keyset("bob-k1")
+    bob = _agent_with_keyset(
+        "bob", pk, "alice", _pub_entry([ck1, ck2], "alice-k2"), tmp)
+    alice2 = _agent_with_keyset("alice", ck2, "bob", _pub_entry([pk]), tmp)
+    alice1 = _agent_with_keyset("alice", ck1, "bob", _pub_entry([pk]), tmp)
+    s, body = alice2.compose_send_message("bob", "from the new key")
+    assert envelope.parse_body(body)["kid"] == "alice-k2"
+    reply = bob.receive(s, body)
+    assert reply and "#op:TaskResult" in reply[0]
+    s, body = alice1.compose_send_message("bob", "from the old key")
+    assert envelope.parse_body(body)["kid"] == "alice-k1"
+    reply = bob.receive(s, body)
+    assert reply and "#op:TaskResult" in reply[0]
+    req = {"message": {"messageId": "m-kid-swap", "role": "ROLE_USER",
+                       "parts": [{"text": "hi"}]}}
+    block = signed_block(alice1, "SendMessage", kid="alice-k2",
+                         nonce="n-kid-swap", request=req)
+    expect_binding_error(bob, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block), "signature")
+
+
+def t_unknown_kid_rejected():
+    # (A): a block naming a key id the receiver does not hold for
+    # that peer is rejected, executes nothing and spends no nonce.
+    # A block with NO kid is likewise refused when every registered
+    # set of the peer carries an id.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ck1, pk = _make_keyset("alice-k1"), _make_keyset("bob-k1")
+    calls = {"n": 0}
+
+    def counting(msg):
+        calls["n"] += 1
+        return "done"
+
+    bob = _agent_with_keyset("bob", pk, "alice", _pub_entry([ck1]),
+                                tmp, handler=counting)
+    alice = _agent_with_keyset("alice", ck1, "bob", _pub_entry([pk]), tmp)
+    req = {"message": {"messageId": "m-kid", "role": "ROLE_USER",
+                       "parts": [{"text": "hi"}]}}
+    block = signed_block(alice, "SendMessage", kid="alice-k9",
+                         nonce="n-unknown-kid", request=req)
+    expect_binding_error(bob, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block), "unknown key id")
+    block = signed_block(alice, "SendMessage", nonce="n-missing-kid",
+                         request=req)
+    expect_binding_error(bob, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block), "no key id")
+    assert calls["n"] == 0
+    assert not bob.ledger.seen("alice", "n-unknown-kid")
+    assert bob.ledger.data["tasks"].get("alice", {}) == {}
+
+
+def t_revoked_key_rejected():
+    # (A): a key set marked revoked verifies NOTHING — even with a
+    # valid signature and a sentAt inside its validity window.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ck1, ck2 = _make_keyset("alice-k1"), _make_keyset("alice-k2")
+    pk = _make_keyset("bob-k1")
+    now = datetime.now(timezone.utc)
+    entry = {"keys": [
+        {"kid": "alice-k1", "verify": ck1["sign"][1], "box": ck1["box"][1],
+         "not_before": (now - timedelta(days=1)).isoformat(),
+         "not_after": (now + timedelta(days=1)).isoformat(),
+         "revoked": True},
+        {"kid": "alice-k2", "verify": ck2["sign"][1], "box": ck2["box"][1]}]}
+    bob = _agent_with_keyset("bob", pk, "alice", entry, tmp)
+    alice1 = _agent_with_keyset("alice", ck1, "bob", _pub_entry([pk]), tmp)
+    s, body = alice1.compose_send_message("bob", "signed while revoked")
+    expect_binding_error(bob, s, body, "revoked")
+    assert bob.ledger.data["tasks"].get("alice", {}) == {}
+
+
+def t_key_validity_window():
+    # (A): the signing set's validity window is judged at the
+    # block's signed sentAt: a block signed after the window closed
+    # or before it opened is rejected; one signed inside it is
+    # accepted.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ck1, ck2 = _make_keyset("alice-k1"), _make_keyset("alice-k2")
+    pk = _make_keyset("bob-k1")
+    now = datetime.now(timezone.utc)
+    entry = {"keys": [
+        {"kid": "alice-k1", "verify": ck1["sign"][1], "box": ck1["box"][1],
+         "not_after": (now - timedelta(days=1)).isoformat()},
+        {"kid": "alice-k2", "verify": ck2["sign"][1], "box": ck2["box"][1],
+         "not_before": (now + timedelta(days=1)).isoformat()}]}
+    bob = _agent_with_keyset("bob", pk, "alice", entry, tmp)
+    alice1 = _agent_with_keyset("alice", ck1, "bob", _pub_entry([pk]), tmp)
+    alice2 = _agent_with_keyset("alice", ck2, "bob", _pub_entry([pk]), tmp)
+    s, body = alice1.compose_send_message("bob", "after the window")
+    expect_binding_error(bob, s, body, "validity window")
+    s, body = alice2.compose_send_message("bob", "before the window")
+    expect_binding_error(bob, s, body, "validity window")
+    bob.peers["alice"] = {"keys": [
+        {"kid": "alice-k1", "verify": ck1["sign"][1], "box": ck1["box"][1],
+         "not_before": (now - timedelta(hours=1)).isoformat(),
+         "not_after": (now + timedelta(hours=1)).isoformat()}]}
+    s, body = alice1.compose_send_message("bob", "inside the window")
+    reply = bob.receive(s, body)
+    assert reply and "#op:TaskResult" in reply[0]
+
+
+def t_sealed_kid_selects_box_key():
+    # (A): sealing names the recipient's box key set in the sealed
+    # form's outer kid. The recipient opens mail sealed to its
+    # current set with its current box key, and mail sealed to a
+    # retired set with the retired private key it still holds; a
+    # sealed mail naming a key id the recipient does not hold is
+    # refused before any decryption.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ck1, ck2 = _make_keyset("alice-k1"), _make_keyset("alice-k2")
+    pk = _make_keyset("bob-k1")
+    alice = _agent_with_keyset(
+        "alice", ck2, "bob", _pub_entry([pk]), tmp,
+        retired_box={"alice-k1": ck1["box"][0]})
+    bob = _agent_with_keyset(
+        "bob", pk, "alice", _pub_entry([ck1, ck2], "alice-k2"), tmp)
+    s, body = bob.compose_send_message("alice", "sealed to the new key",
+                                          seal=True)
+    assert envelope.parse_body(body)["kid"] == "alice-k2"
+    assert alice.receive(s, body) is not None
+    bob.peers["alice"] = _pub_entry([ck1, ck2], "alice-k1")
+    s, body = bob.compose_send_message("alice", "sealed to the old key",
+                                          seal=True)
+    assert envelope.parse_body(body)["kid"] == "alice-k1"
+    assert alice.receive(s, body) is not None
+    s, body = bob.compose_send_message("alice", "sealed to a stranger",
+                                          seal=True)
+    block = envelope.parse_body(body)
+    block["kid"] = "alice-k9"
+    expect_binding_error(alice, s, envelope.build_body("sealed", block),
+                         "unknown key id")
+
+
+# ---------- 0.1.0-alpha.14: the two alpha.13 re-verification fixes ----------
+
+def t_receive_single_transaction_rolls_back():
+    # Fix (medium): one receive is ONE ledger transaction (SPEC
+    # Section 9). A failure AFTER the task write but before the
+    # receive commits — simulated by making record_message raise —
+    # leaves NOTHING behind: no nonce claim, no task, no message
+    # index entry. The same mail can then be delivered again and
+    # succeeds. (Before alpha.14 the task commit and the claim
+    # survived such a failure, each in its own transaction.)
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "atomic hello")
+    nonce = envelope.parse_body(body)["nonce"]
+    original = Ledger.record_message
+
+    def boom(self, *args, **kwargs):
+        raise RuntimeError("simulated failure before the receive commits")
+
+    Ledger.record_message = boom
+    try:
+        expect_binding_error(b, s, body)
+    finally:
+        Ledger.record_message = original
+    assert not b.ledger.seen("alice", nonce)
+    assert b.ledger.data["tasks"].get("alice", {}) == {}
+    assert b.ledger.data["messages"].get("alice", {}) == {}
+    reply = b.receive(s, body)
+    assert reply and "#op:TaskResult" in reply[0]
+
+
+_MIGRATION_CRASH_CHILD = r'''
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from a2a_mail import Ledger
+
+def die(self, conn, data):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+Ledger._import_json = die
+Ledger(sys.argv[2])
+'''
+
+
+def t_sqlite_migration_crash_retries():
+    # Fix (low): the JSON -> SQLite migration builds the database
+    # at a temp path — schema and import in ONE transaction — and
+    # swaps it into place only once complete. A process killed in
+    # the middle of the import leaves the JSON original untouched,
+    # and the next open redoes the migration and completes it. The
+    # other crash window — original already renamed to the backup,
+    # finished database still at the temp path — is healed by
+    # promoting the temp database instead of starting empty.
+    import json as _json
+    import subprocess
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    path = os.path.join(tmp, "ledger.json")
+    now = datetime.now(timezone.utc).isoformat()
+    task = {"id": "t-nest", "contextId": "ctx-nest",
+            "status": {"state": "TASK_STATE_COMPLETED", "timestamp": now},
+            "history": [{"messageId": "m-nest", "role": "ROLE_USER",
+                         "parts": [{"text": "hi"}]}]}
+    nested = {"format": 2,
+              "tasks": {"alice": {"t-nest": task}},
+              "task_times": {"alice": {"t-nest": now}},
+              "processed": {"alice": {"n-nest": {"note": "SendMessage",
+                                                 "at": now}}},
+              "messages": {}, "outgoing": {}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(nested, f)
+    child = os.path.join(tmp, "migration_crash_child.py")
+    with open(child, "w") as f:
+        f.write(_MIGRATION_CRASH_CHILD)
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+    proc = subprocess.run([sys.executable, child, src, path],
+                          capture_output=True, text=True, timeout=180)
+    assert proc.returncode != 0  # killed in the middle of the import
+    # the JSON original is still in place, exactly as written
+    with open(path, encoding="utf-8") as f:
+        assert _json.load(f) == nested
+    # the next open redoes the migration and completes it
+    led = Ledger(path)
+    assert led.get_task("t-nest", peer="alice")["id"] == "t-nest"
+    assert led.seen("alice", "n-nest")
+    with open(path, "rb") as f:
+        assert f.read(16) == b"SQLite format 3\x00"
+    with open(path + ".pre-sqlite.bak", encoding="utf-8") as f:
+        assert _json.load(f) == nested
+    assert not os.path.exists(path + ".migrate-tmp")
+    # second window: craft the state a crash between the two
+    # renames leaves — no file at the ledger path, the finished
+    # database at the temp path, the original at the backup.
+    tmp2 = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    src_path = os.path.join(tmp2, "src.json")
+    with open(src_path, "w", encoding="utf-8") as f:
+        _json.dump(nested, f)
+    Ledger(src_path)  # a completed migration to cannibalise
+    path2 = os.path.join(tmp2, "ledger.json")
+    os.replace(src_path, path2 + ".migrate-tmp")
+    os.replace(src_path + ".pre-sqlite.bak", path2 + ".pre-sqlite.bak")
+    led2 = Ledger(path2)
+    assert led2.get_task("t-nest", peer="alice")["id"] == "t-nest"
+    assert led2.seen("alice", "n-nest")
+    with open(path2, "rb") as f:
+        assert f.read(16) == b"SQLite format 3\x00"
+    assert not os.path.exists(path2 + ".migrate-tmp")
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2633,5 +2913,12 @@ if __name__ == "__main__":
     check("concurrent receive across processes executes exactly once", t_concurrent_receive_no_double_execution)
     check("ledger survives a crash mid-transaction", t_ledger_crash_mid_transaction)
     check("leading-zero version numbers are rejected", t_version_leading_zeros_rejected)
+    check("key rotation: both key sets of a peer verify, kid selects the key", t_key_rotation_both_keysets_verify)
+    check("unknown or missing key id rejected, nothing executed", t_unknown_kid_rejected)
+    check("revoked key set rejected even inside its window", t_revoked_key_rejected)
+    check("key validity window judged at sentAt", t_key_validity_window)
+    check("sealed kid selects the recipient's box key", t_sealed_kid_selects_box_key)
+    check("one receive is one transaction: late failure rolls back everything", t_receive_single_transaction_rolls_back)
+    check("interrupted JSON->SQLite migration is redone on next open", t_sqlite_migration_crash_retries)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

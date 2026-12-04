@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.13 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.14 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -32,7 +32,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.13 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.14 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -43,7 +43,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.13",
+  "version": "0.1.0-alpha.14",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -88,7 +88,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.13", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.14", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -130,9 +130,13 @@ matching major.
   nested form, the unstamped nested form, or the old flat-key form —
   is migrated into the database exactly once, at first open. The
   original file is kept as a backup at `<path>.pre-sqlite.bak`, never
-  overwritten or deleted. Tasks that arrived by migration, and tasks
-  without timestamps, take the migration time as the start of their
-  retention clock). GetTask looks up only within the requesting peer's
+  overwritten or deleted. The migration itself is also atomic: the
+  database is built at a temporary path (schema creation and import
+  in a single transaction) and moved into place when complete, so if
+  the process dies midway the JSON original is unharmed and the next
+  open retries the migration. Tasks that arrived by migration, and
+  tasks without timestamps, take the migration time as the start of
+  their retention clock). GetTask looks up only within the requesting peer's
   scope
   (peer is a required argument; unscoped keys were also removed from
   the API). Task updates preserve the monotonicity of
@@ -146,8 +150,11 @@ matching major.
   by looking the task up from history; at that point the body of the
   corresponding history entry is cross-checked against the re-sent
   message, and on a mismatch nothing is written to the index and the
-  message is rejected with -32602). The index also records a
-  fingerprint (hash) of only the content that defines the message
+  message is rejected with -32602). A whole receive is gathered
+  into one transaction by `transaction()`, so the nonce claim, the
+  task finalization, and the index record are committed together or
+  not at all (0.1.0-alpha.14). The index also records a fingerprint
+  (hash) of only the content that defines the message
   (messageId / taskId / role / parts, with role and parts in their
   codec-normalized form); if the fingerprint matches, the reply is
   idempotent. If the fingerprint differs, the message is not rejected
@@ -191,8 +198,14 @@ matching major.
   and is never rejected whatever its value), and receive_email
   (extracts the text/plain part from a raw RFC 5322 mail and processes
   it; multipart, charsets, ignoring attachments, and the size cap live
-  here). Every exception in the receive pipeline is
-  wrapped in `BindingError` before being returned. Task handling is a
+  here). A peer registration can hold several key sets (a pair of
+  a signing key and a sealing key; a set may carry a kid, a validity
+  period, and a revoked flag); the block's `kid` selects the
+  verification key, and the sealed form's outer `kid` selects the
+  recipient's sealing key (key rotation, 0.1.0-alpha.14. The
+  previous single-key registration form is still usable as-is, as
+  one key set without a kid). Every exception in the receive
+  pipeline is wrapped in `BindingError` before being returned. Task handling is a
   replaceable handler; the default is an echo handler. A handler may
   also return a complete Task instead of a string, in which case it is
   kept and returned in a non-terminal state (such as WORKING), and the
@@ -210,8 +223,8 @@ matching major.
 
 ## Verification
 
-- `tests/run_tests.py` — all 81 items pass (2026-12-04, after the
-  0.1.0-alpha.13 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 88 items pass (2026-12-04, after the
+  0.1.0-alpha.14 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -292,8 +305,20 @@ matching major.
   processes (no double execution), the ledger's resilience to a
   forced kill in the middle of a transaction (what was committed
   remains, what was not does not), and rejection of a version number
-  with a leading zero
-- `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
+  with a leading zero, key rotation (either of a peer's several key
+  sets verifies; the kid selects the key, and a signature under a
+  different key fails), rejection of an unknown kid and of a missing
+  kid (nothing is executed and no nonce is consumed), rejection of a
+  revoked key set (even within its validity period), judging a key's
+  validity period by `sentAt` (outside the period is rejected, inside
+  is accepted), selection of the recipient's sealing key by the
+  sealed form's outer kid (the current key, a retained old key, and
+  rejection of an unknown kid), a whole receive being a single
+  transaction (a failure right after task finalization leaves no
+  nonce, task, or index), and a re-open after a forced kill in the
+  middle of migration retrying and completing the migration
+  (including the window between the rename and the placement)
+- `vectors/verify_vectors.py` — all 10 vector cases pass (the freshness
   window is avoided by time injection)
 - `vectors/verify_signatures.py` — independent verification that does
   not import a2a_mail (with JCS + PyNaCl only, it verifies the
@@ -319,6 +344,48 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.14 (2026-12-04)
+
+The wire change is (A) key rotation (implemented as a decided beta
+matter). It also includes the two fixes from Bob's alpha.13
+re-verification (implementation only, no wire change).
+
+- (A) **Signing-key rotation**: a peer can now hold several key sets
+  (a pair of an Ed25519 signing key and an X25519 sealing key). Each
+  key set may carry a kid (a key identifier). A signature block states
+  the kid of the key set used for signing (the `kid` field, covered
+  by the signature), and the receiver verifies with that key set
+  only. An unknown kid is rejected; a key's validity period
+  (notBefore / notAfter) is judged by the block's `sentAt`, and
+  outside the period is rejected; a key registered as revoked is
+  rejected unconditionally, even within its period. The choice of
+  sealing key is tied to the kid as well: the sealed form carries,
+  outside, the kid of the recipient's sealing-key set, and the
+  recipient opens it with the corresponding private key (a retained
+  old key can also open it). The previous single-key registration
+  form (`{"verify": ..., "box": ...}`) is usable as-is, as one key
+  set without a kid, and blocks for such a peer carry no `kid`.
+  Adding and revoking keys is done in local configuration (editing
+  the peer registration). In-band (over mail) key-update notification
+  was left in SPEC §15 as work for 1.0.0 and later (SPEC §6, §11)
+- **Fix (medium): receive as a single transaction**: in
+  0.1.0-alpha.13, the claim, the task finalization, and the index
+  record were separate transactions, which diverged from SPEC §9's
+  description (a single `BEGIN IMMEDIATE`). `transaction()` was added
+  to the Ledger, gathering all of one receive's writes into a single
+  transaction. If the process dies midway, none of them is committed,
+  and recovery is possible by re-delivery of the same mail
+- **Fix (low): the migration's atomicity**: in the migration from
+  JSON to SQLite, if the process died between creating an empty
+  database and importing into it, the next start was left with an
+  empty ledger. The database is now built at a temporary path
+  (schema creation and import in a single transaction) and moved
+  into place when complete. If the process ends midway, the next
+  open retries the migration, and if it died in the window between
+  the rename and the placement, the completed temporary database is
+  lifted up to recover. The `.pre-sqlite.bak` backup is kept as
+  before
 
 ## Changes in 0.1.0-alpha.13 (2026-12-04)
 
@@ -785,7 +852,7 @@ References can be specified, and a handler can return a complete Task
 - `CHANGELOG.md` — a summary of the changes in each version (the
   normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.13, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.14, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

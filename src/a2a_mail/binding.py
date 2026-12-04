@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.13 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.14 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.13",
+    "version": "0.1.0-alpha.14",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -15,6 +15,11 @@ Block schema:
                                     // covered by signature
     "sentAt": "<ISO-8601 UTC>",     // REQUIRED; freshness window enforced
                                     // (30 days past / 1 day future skew)
+    "kid": "<key id>",              // OPTIONAL; names the signer's key
+                                    // set (Section 6 key rotation,
+                                    // 0.1.0-alpha.14), covered by the
+                                    // signature; present iff the key
+                                    // set used to sign carries an id
     "request": {...},               // SendMessage: SendMessageRequest JSON
                                     // GetTask: {"id": "<taskId>",
                                     //           "historyLength": <int, optional>}
@@ -23,9 +28,12 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.13",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.14",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
-the subject op tag becomes "Sealed". A sealed mail's subject task/ctx
+the subject op tag becomes "Sealed". When the recipient's box key set
+carries a key id, the sealed form also carries "kid" naming it, so
+the recipient knows which of its box keys opens the mail
+(0.1.0-alpha.14). A sealed mail's subject task/ctx
 tags are "-" and its human-readable summary carries neither payload
 plaintext nor the task/context ids — everything identifying stays
 inside the seal (0.1.0-alpha.12) — and a reply to a sealed request is
@@ -118,6 +126,27 @@ A2A v1.0 semantics honoured here:
 
 Access control = signature verification against the registered peer keys.
 Unsigned or unknown-signer mail is never treated as a task.
+
+Key rotation (0.1.0-alpha.14, SPEC Section 6): a peer registry entry
+holds one or more KEY SETS — a verify (Ed25519) and box (X25519)
+key pair — each optionally named by a key id (`kid`), carrying an
+optional validity window and a revocation flag. A block signed
+with a key set that has an id names it in the signed `kid` field;
+the receiver verifies against exactly that set and rejects an
+unknown id, a revoked set, and a block whose sentAt falls outside
+the set's window. A registry entry in the pre-alpha.14 shape
+({"verify": ..., "box": ...}) is a single key set with no id and
+no window, and blocks for it carry no `kid` — the two shapes
+coexist per peer. Sealing selects the recipient's current box key
+set and names its id in the sealed form's outer `kid`, so the
+recipient opens the mail with the matching box private key.
+Adding and revoking key sets is a local registry operation; there
+is no in-band key update in this version.
+
+One receive is one ledger transaction (0.1.0-alpha.14, SPEC
+Section 9): the nonce claim, the task commit and the message-index
+write commit together or not at all, so a failure anywhere in
+dispatch leaves no trace and the mail can be delivered again.
 
 The skill handler returns either a string (the task completes with that
 text as its result artifact) or a complete a2a.types.Task, which is stored
@@ -459,6 +488,151 @@ def _check_received_id(value, field: str):
             f"{field} exceeds the {MAX_ID_LENGTH}-character id limit")
 
 
+# ---------- peer key sets (SPEC Section 6, 0.1.0-alpha.14) ----------
+
+def _parse_key_time(value, field: str):
+    """An optional validity bound of a key set: an ISO-8601 string
+    with a UTC offset, or None for unbounded."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise BindingError(f"key set {field} must be an ISO-8601 string")
+    try:
+        ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise BindingError(
+            f"key set {field} is not parseable as ISO-8601: {value!r}") from None
+    if ts.tzinfo is None:
+        raise BindingError(f"key set {field} must carry a UTC offset")
+    return ts.astimezone(timezone.utc)
+
+
+def _normalize_keyset(entry, peer_id: str, where: str) -> dict:
+    """One key set of a peer registry entry, normalised to
+    {kid, verify, box, not_before, not_after, revoked, current}.
+    A set with no `kid` is the peer's kid-less set; `verify` and
+    `box` are the set's Ed25519 verify key and X25519 box public
+    key (base64)."""
+    if not isinstance(entry, dict):
+        raise BindingError(
+            f"key set for peer {peer_id!r} ({where}) is not an object")
+    verify, box = entry.get("verify"), entry.get("box")
+    if not isinstance(verify, str) or not verify \
+            or not isinstance(box, str) or not box:
+        raise BindingError(
+            f"key set for peer {peer_id!r} ({where}) needs 'verify' "
+            "and 'box' public keys")
+    kid = entry.get("kid")
+    if kid is not None:
+        _validate_id(kid, f"key id for peer {peer_id!r}")
+    return {
+        "kid": kid,
+        "verify": verify,
+        "box": box,
+        "not_before": _parse_key_time(entry.get("not_before"), "not_before"),
+        "not_after": _parse_key_time(entry.get("not_after"), "not_after"),
+        "revoked": bool(entry.get("revoked", False)),
+        "current": bool(entry.get("current", False)),
+    }
+
+
+def _peer_keysets(peer_entry, peer_id: str) -> list:
+    """All key sets registered for a peer, in registration order.
+    The registry entry may carry its primary key set as top-level
+    `verify`/`box` fields (the pre-alpha.14 shape is exactly that,
+    with no `kid`), further sets under `keys`, or `keys` alone.
+    Key ids are unique per peer, and at most one set is kid-less:
+    both are what make a block's `kid` (or its absence) name
+    exactly one set."""
+    if not isinstance(peer_entry, dict):
+        raise BindingError(f"peer entry for {peer_id!r} is not an object")
+    sets = []
+    if "verify" in peer_entry or "box" in peer_entry:
+        sets.append(_normalize_keyset(peer_entry, peer_id, "primary"))
+    extra = peer_entry.get("keys")
+    if extra is not None:
+        if not isinstance(extra, list):
+            raise BindingError(f"'keys' for peer {peer_id!r} is not a list")
+        for i, entry in enumerate(extra):
+            sets.append(_normalize_keyset(entry, peer_id, f"keys[{i}]"))
+    if not sets:
+        raise BindingError(f"no key sets registered for peer {peer_id!r}")
+    kids = [s["kid"] for s in sets if s["kid"] is not None]
+    if len(kids) != len(set(kids)):
+        raise BindingError(
+            f"duplicate key id among the key sets of peer {peer_id!r}")
+    if sum(1 for s in sets if s["kid"] is None) > 1:
+        raise BindingError(
+            f"more than one key set without a key id for peer {peer_id!r}")
+    return sets
+
+
+def _select_verify_keyset(sets, kid, peer_id: str) -> dict:
+    """The key set a received block is verified against: the set
+    the block's `kid` names, or the kid-less set when the block
+    carries no `kid`. An unknown id and a revoked set are
+    rejections (SPEC Section 6): a revoked key verifies nothing,
+    however valid the signature and however fresh the mail."""
+    if kid is not None:
+        if not isinstance(kid, str):
+            raise BindingError("block kid must be a string")
+        for s in sets:
+            if s["kid"] == kid:
+                if s["revoked"]:
+                    raise BindingError(
+                        f"signing key {kid!r} of peer {peer_id!r} is revoked")
+                return s
+        raise BindingError(f"unknown key id {kid!r} for peer {peer_id!r}")
+    for s in sets:
+        if s["kid"] is None:
+            return s
+    raise BindingError(
+        f"block carries no key id, but every key set of peer "
+        f"{peer_id!r} carries one")
+
+
+def _check_key_window(keyset, sent_at, peer_id: str):
+    """The signing key set's validity window must cover the
+    block's signed `sentAt` (SPEC Section 6): a block signed
+    before the set's window opened or after it closed is
+    rejected, whenever it arrives. (The window is judged at
+    sentAt, not at arrival: mail in flight across a rotation
+    stays valid, and the freshness check separately bounds how
+    old a block can be.)"""
+    kid = keyset["kid"]
+    if keyset["not_before"] is not None and sent_at < keyset["not_before"]:
+        raise BindingError(
+            f"signing key {kid!r} of peer {peer_id!r} is outside its "
+            "validity window at sentAt (not yet valid)")
+    if keyset["not_after"] is not None and sent_at > keyset["not_after"]:
+        raise BindingError(
+            f"signing key {kid!r} of peer {peer_id!r} is outside its "
+            "validity window at sentAt (expired)")
+
+
+def _select_box_keyset(sets, peer_id: str) -> dict:
+    """The key set a block is sealed TO (compose side): the set
+    marked `current`, else the kid-less primary set, else the
+    usable set whose window opened latest. A revoked set and a
+    set outside its window at compose time are never selected;
+    when no set is usable the compose fails rather than sealing
+    to a dead key."""
+    now = datetime.now(timezone.utc)
+    usable = [s for s in sets if not s["revoked"]
+              and (s["not_before"] is None or s["not_before"] <= now)
+              and (s["not_after"] is None or now <= s["not_after"])]
+    if not usable:
+        raise BindingError(f"no usable box key set for peer {peer_id!r}")
+    for s in usable:
+        if s["current"]:
+            return s
+    for s in usable:
+        if s["kid"] is None:
+            return s
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    return max(usable, key=lambda s: s["not_before"] or epoch)
+
+
 def _trim_history(task_json, history_length):
     """The task JSON to REPLY with: a copy whose history is limited to
     its most recent `history_length` entries, when a length was given
@@ -513,14 +687,56 @@ class ComposedMail(tuple):
 
 class MailAgent:
     def __init__(self, agent_id, sign_priv, sign_pub, box_priv, box_pub,
-                 peers: dict, ledger: Ledger, handler=echo_handler):
+                 peers: dict, ledger: Ledger, handler=echo_handler,
+                 sign_kid=None, box_kid=None, box_keys=None):
         self.agent_id = agent_id
         self.sign_priv, self.sign_pub = sign_priv, sign_pub
         self.box_priv, self.box_pub = box_priv, box_pub
-        self.peers = peers  # {agent_id: {"verify": b64, "box": b64}}
+        # {agent_id: registry entry} — an entry is one key set
+        # ({"verify": b64, "box": b64}, the pre-alpha.14 shape) or
+        # several (a primary set plus a "keys" list); see
+        # _peer_keysets. Read lazily at every use, so entries may
+        # be (re)assigned after construction — key rotation is a
+        # registry edit.
+        self.peers = peers
         self.ledger = ledger
         self.handler = handler
         self.last_error = None
+        # Own key ids (0.1.0-alpha.14): sign_kid names this agent's
+        # current key set to its peers and is placed in every block
+        # it signs; box_kid names the key set the scalar box key
+        # belongs to, and box_keys holds RETIRED box private keys
+        # ({kid: private_b64}) that sealed mail is still opened
+        # with. A retired key is revoked by removing it here: mail
+        # sealed to it is then refused as an unknown key id.
+        if sign_kid is not None:
+            _validate_id(sign_kid, "signing key id")
+        if box_kid is not None:
+            _validate_id(box_kid, "box key id")
+        self.sign_kid = sign_kid
+        self.box_kid = box_kid
+        self.box_keys = dict(box_keys or {})
+        for kid in self.box_keys:
+            _validate_id(kid, "box key id")
+        if box_kid is not None and box_kid in self.box_keys:
+            raise BindingError(
+                "box_kid duplicates a retired key in box_keys")
+
+    def _box_priv_for(self, kid):
+        """The own box private key a sealed block is opened with:
+        the sealed form's outer `kid` names the key set the mail
+        was sealed to — this agent's current set (the scalar box
+        key, named by box_kid), or a retired set still registered
+        in box_keys. An unknown id is a rejection: the mail was
+        sealed to a key this agent does not hold (any more)."""
+        if kid is None or kid == self.box_kid:
+            return self.box_priv
+        if not isinstance(kid, str):
+            raise BindingError("sealed block kid must be a string")
+        priv = self.box_keys.get(kid)
+        if priv is None:
+            raise BindingError(f"unknown key id {kid!r} in sealed block")
+        return priv
 
     # ---------- composing ----------
     def _block(self, op, payload_key, payload, to, seal_to=None):
@@ -534,11 +750,29 @@ class MailAgent:
             "sentAt": _now_iso(),
             payload_key: payload,
         }
+        if self.sign_kid is not None:
+            # The key id is part of the signed block: a receiver
+            # cannot be talked into verifying against a different
+            # set than the one the signer named.
+            block["kid"] = self.sign_kid
         block["sig"] = crypto.sign(self.sign_priv, _canonical(block))
         if seal_to:
-            sealed = crypto.seal(self.peers[seal_to]["box"], _canonical(block))
-            return {"binding": BINDING_URI, "version": PROFILE_VERSION,
-                    "sealed": sealed}
+            entry = self.peers.get(seal_to)
+            if entry is None:
+                raise BindingError(
+                    f"cannot seal to unregistered peer {seal_to!r}")
+            keyset = _select_box_keyset(
+                _peer_keysets(entry, seal_to), seal_to)
+            sealed = crypto.seal(keyset["box"], _canonical(block))
+            outer = {"binding": BINDING_URI, "version": PROFILE_VERSION,
+                     "sealed": sealed}
+            if keyset["kid"] is not None:
+                # Outside the seal, by necessity: the recipient
+                # must know which box key opens the mail before it
+                # can read anything inside. The id names a key,
+                # never content.
+                outer["kid"] = keyset["kid"]
+            return outer
         return block
 
     def compose_send_message(self, peer_id, text, context_id="", task_id=None,
@@ -705,7 +939,8 @@ class MailAgent:
                 raise BindingError(
                     f"incompatible profile version in sealed block: {block.get('version')!r}")
             block = envelope.parse_json_strict(
-                crypto.unseal(self.box_priv, block["sealed"]).decode("utf-8"))
+                crypto.unseal(self._box_priv_for(block.get("kid")),
+                              block["sealed"]).decode("utf-8"))
             if not isinstance(block, dict):
                 raise BindingError("sealed payload is not a JSON object")
         if block.get("binding") != BINDING_URI:
@@ -722,8 +957,13 @@ class MailAgent:
         peer = self.peers.get(sender)
         if peer is None:
             raise BindingError(f"unknown signer: {sender!r}")
+        # The block's kid selects the signer's key set (SPEC
+        # Section 6): an unknown id, or a revoked set, is a
+        # rejection before any signature work.
+        keyset = _select_verify_keyset(
+            _peer_keysets(peer, sender), block.get("kid"), sender)
         sig = block.pop("sig", None)
-        if not sig or not crypto.verify(peer["verify"], _canonical(block), sig):
+        if not sig or not crypto.verify(keyset["verify"], _canonical(block), sig):
             raise BindingError("signature verification failed")
         block["sig"] = sig
 
@@ -738,6 +978,9 @@ class MailAgent:
             raise BindingError("sentAt is outside the freshness window (too old)")
         if sent_at - now > MAX_SENT_AT_FUTURE:
             raise BindingError("sentAt is outside the freshness window (too far in the future)")
+        # The signing key set's validity window, judged at the
+        # signed sentAt (SPEC Section 6).
+        _check_key_window(keyset, sent_at, sender)
 
         expected_tag = "Sealed" if was_sealed else op
         if tags["op"] != expected_tag:
@@ -745,98 +988,109 @@ class MailAgent:
                 f"subject op tag {tags['op']!r} does not match block op {op!r} "
                 f"(sealed: {was_sealed})")
 
-        if op not in SUPPORTED_OPS:
-            # Fully verified but not an operation this profile performs
-            # (never answer unverified mail). An operation A2A defines
-            # but the profile does not support is answered
-            # UnsupportedOperationError; a name A2A does not define at
-            # all is answered MethodNotFoundError (SPEC Section 8.5).
+        req = None
+        if op in SUPPORTED_OPS:
+            # Payload validation happens BEFORE the nonce claim, so a
+            # mail that fails validation does not spend its nonce.
+            if op == "SendMessage":
+                if not isinstance(block.get("request"), dict):
+                    raise BindingError("SendMessage block requires a request object")
+                req = codec.send_request_from_json(_request_for_parse(block["request"]))
+                _check_received_id(req.message.message_id, "messageId")
+                _check_received_id(req.message.context_id, "contextId")
+                _check_received_id(req.message.task_id, "taskId")
+            elif op == "GetTask":
+                request = block.get("request")
+                if not isinstance(request, dict) or not isinstance(request.get("id"), str) \
+                        or not request["id"]:
+                    raise BindingError("GetTask block requires request.id")
+                _check_received_id(request["id"], "taskId")
+            elif op == "TaskResult":
+                if not isinstance(block.get("task"), dict):
+                    raise BindingError("TaskResult block requires a task object")
+                task_obj = codec.task_from_json(block["task"])
+                _check_received_id(task_obj.id, "taskId")
+                _check_received_id(task_obj.context_id, "contextId")
+                # Mirror of the handler-result rule (Section 8.1): a task
+                # with no real state — status.state missing, which the
+                # protobuf parser defaults to TASK_STATE_UNSPECIFIED, or
+                # explicitly TASK_STATE_UNSPECIFIED — is not a task in any
+                # state and is never accepted or stored.
+                if task_obj.status.state == t.TaskState.TASK_STATE_UNSPECIFIED:
+                    raise BindingError(
+                        "TaskResult task status.state is missing or "
+                        "TASK_STATE_UNSPECIFIED")
+            elif op == "Error":
+                if not isinstance(block.get("error"), dict):
+                    raise BindingError("Error block requires an error object")
+
+            # Subject task/ctx tags must agree with the signed payload
+            # (checked here, after payload validation, so the values are
+            # known-good; a mismatch spends no nonce). GetTask carries a
+            # task id but no context id; an Error block carries neither, so
+            # there is nothing in the block to check an Error's tags
+            # against. SEALED mail is exempt (0.1.0-alpha.12): its task/ctx
+            # tags are "-" placeholders that hide the ids, so only the op
+            # tag (checked above) binds the subject to the block; every
+            # check ON the block itself runs as usual after unsealing.
+            if not was_sealed:
+                if op == "SendMessage":
+                    self._check_tags(tags, task=req.message.task_id,
+                                     ctx=req.message.context_id)
+                elif op == "GetTask":
+                    self._check_tags(tags, task=block["request"]["id"], ctx=None)
+                elif op == "TaskResult":
+                    task_block = block["task"]
+                    self._check_tags(tags, task=task_block.get("id"),
+                                     ctx=task_block.get("contextId"))
+
+        # One receive is ONE ledger transaction (0.1.0-alpha.14, SPEC
+        # Section 9): the nonce claim, the task commit and the
+        # message-index write commit together or not at all. Any
+        # failure inside dispatch rolls the whole receive back, so a
+        # crash leaves no trace in the ledger and the mail can
+        # simply be delivered again. (Before alpha.14 each write
+        # committed separately, and the gap between the task commit
+        # and the index write was exactly what the crash-recovery
+        # cross-check of Section 9 had to heal.)
+        with self.ledger.transaction():
+            # Atomic check-and-set: a duplicate delivery or replay
+            # ends here.
             if not self.ledger.claim_processed(sender, nonce, op):
                 return None
-            task_tag = tags["task"] if tags["task"] != "-" else ""
-            if op in UNSUPPORTED_KNOWN_OPS:
-                code, name = ERR_UNSUPPORTED_OPERATION, "UnsupportedOperationError"
-            else:
-                code, name = ERR_METHOD_NOT_FOUND, "MethodNotFoundError"
-            return self._error_reply(code, name,
-                                     to=sender, task_id=task_tag,
-                                     in_reply_to=message_id, seal=was_sealed)
 
-        # Payload validation happens BEFORE the nonce claim, so a mail
-        # that fails validation does not spend its nonce.
-        req = None
-        if op == "SendMessage":
-            if not isinstance(block.get("request"), dict):
-                raise BindingError("SendMessage block requires a request object")
-            req = codec.send_request_from_json(_request_for_parse(block["request"]))
-            _check_received_id(req.message.message_id, "messageId")
-            _check_received_id(req.message.context_id, "contextId")
-            _check_received_id(req.message.task_id, "taskId")
-        elif op == "GetTask":
-            request = block.get("request")
-            if not isinstance(request, dict) or not isinstance(request.get("id"), str) \
-                    or not request["id"]:
-                raise BindingError("GetTask block requires request.id")
-            _check_received_id(request["id"], "taskId")
-        elif op == "TaskResult":
-            if not isinstance(block.get("task"), dict):
-                raise BindingError("TaskResult block requires a task object")
-            task_obj = codec.task_from_json(block["task"])
-            _check_received_id(task_obj.id, "taskId")
-            _check_received_id(task_obj.context_id, "contextId")
-            # Mirror of the handler-result rule (Section 8.1): a task
-            # with no real state — status.state missing, which the
-            # protobuf parser defaults to TASK_STATE_UNSPECIFIED, or
-            # explicitly TASK_STATE_UNSPECIFIED — is not a task in any
-            # state and is never accepted or stored.
-            if task_obj.status.state == t.TaskState.TASK_STATE_UNSPECIFIED:
-                raise BindingError(
-                    "TaskResult task status.state is missing or "
-                    "TASK_STATE_UNSPECIFIED")
-        elif op == "Error":
-            if not isinstance(block.get("error"), dict):
-                raise BindingError("Error block requires an error object")
+            if op not in SUPPORTED_OPS:
+                # Fully verified but not an operation this profile
+                # performs (never answer unverified mail). An
+                # operation A2A defines but the profile does not
+                # support is answered UnsupportedOperationError; a
+                # name A2A does not define at all is answered
+                # MethodNotFoundError (SPEC Section 8.5).
+                task_tag = tags["task"] if tags["task"] != "-" else ""
+                if op in UNSUPPORTED_KNOWN_OPS:
+                    code, name = ERR_UNSUPPORTED_OPERATION, "UnsupportedOperationError"
+                else:
+                    code, name = ERR_METHOD_NOT_FOUND, "MethodNotFoundError"
+                return self._error_reply(code, name,
+                                         to=sender, task_id=task_tag,
+                                         in_reply_to=message_id, seal=was_sealed)
 
-        # Subject task/ctx tags must agree with the signed payload
-        # (checked here, after payload validation, so the values are
-        # known-good; a mismatch spends no nonce). GetTask carries a
-        # task id but no context id; an Error block carries neither, so
-        # there is nothing in the block to check an Error's tags
-        # against. SEALED mail is exempt (0.1.0-alpha.12): its task/ctx
-        # tags are "-" placeholders that hide the ids, so only the op
-        # tag (checked above) binds the subject to the block; every
-        # check ON the block itself runs as usual after unsealing.
-        if not was_sealed:
             if op == "SendMessage":
-                self._check_tags(tags, task=req.message.task_id,
-                                 ctx=req.message.context_id)
-            elif op == "GetTask":
-                self._check_tags(tags, task=block["request"]["id"], ctx=None)
-            elif op == "TaskResult":
-                task_block = block["task"]
-                self._check_tags(tags, task=task_block.get("id"),
-                                 ctx=task_block.get("contextId"))
-
-        # Atomic check-and-set: a duplicate delivery or replay ends here.
-        if not self.ledger.claim_processed(sender, nonce, op):
+                # configuration.returnImmediately is not consulted: this
+                # binding is always non-blocking and every answer is a
+                # separate mail, so the option has no applicability and
+                # never causes a rejection (SPEC Section 8.5).
+                return self._on_send_message(block, req, nonce, message_id, was_sealed)
+            if op == "GetTask":
+                return self._on_get_task(block, message_id, was_sealed)
+            if op == "TaskResult":
+                if self._accept_task_result(sender, block["task"]):
+                    self.ledger.put_task(block["task"], peer=sender)
+                return None
+            if op == "Error":
+                self.last_error = block.get("error")
+                return None
             return None
-
-        if op == "SendMessage":
-            # configuration.returnImmediately is not consulted: this
-            # binding is always non-blocking and every answer is a
-            # separate mail, so the option has no applicability and
-            # never causes a rejection (SPEC Section 8.5).
-            return self._on_send_message(block, req, nonce, message_id, was_sealed)
-        if op == "GetTask":
-            return self._on_get_task(block, message_id, was_sealed)
-        if op == "TaskResult":
-            if self._accept_task_result(sender, block["task"]):
-                self.ledger.put_task(block["task"], peer=sender)
-            return None
-        if op == "Error":
-            self.last_error = block.get("error")
-            return None
-        return None
 
     @staticmethod
     def _check_tags(tags, task, ctx):
@@ -952,9 +1206,13 @@ class MailAgent:
                                        stored.get("contextId", ""),
                                        request_hash=request_hash)
         elif stored is None:
-            # Crash recovery: the task may have been committed while
-            # the message index was not (the process died between the
-            # two writes). The committed task itself is the record:
+            # Crash recovery: a ledger written by a pre-0.1.0-alpha.14
+            # implementation may hold a task that was committed while
+            # the message index was not (those writes were separate
+            # transactions then; since alpha.14 one receive is one
+            # transaction, so the state can no longer arise — the
+            # recovery is kept for ledgers that carry it). The
+            # committed task itself is the record:
             # find it by the messageId in its history, rebuild the
             # index, and re-answer it — never re-execute. The find is
             # cross-checked first (SPEC Section 9): the history entry

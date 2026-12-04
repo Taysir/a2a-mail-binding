@@ -1,4 +1,4 @@
-"""Replay the a2a-mail binding 0.1.0-alpha.13 test vectors against the
+"""Replay the a2a-mail binding 0.1.0-alpha.14 test vectors against the
 reference implementation and check that every outcome matches
 manifest.json.
 
@@ -40,7 +40,30 @@ def load_agents():
         for p_id, k in keys.items():
             if p_id != a_id and p_id != "mallory":  # mallory is never registered
                 agent.peers[p_id] = {"verify": k["sign_verify"], "box": k["box_public"]}
+    register_key_sets(agents, keys)
     return agents
+
+
+def register_key_sets(agents, keys):
+    """Register each agent's ADDITIONAL key sets (the "key_sets" of
+    keys.json, 0.1.0-alpha.14) in the other agents' peer registries:
+    the entry becomes the primary (kid-less) set — marked current,
+    so sealing keeps targeting it — plus the kid'd sets."""
+    for a_id, agent in agents.items():
+        for p_id, k in keys.items():
+            if p_id == a_id or p_id == "mallory":
+                continue
+            sets = k.get("key_sets")
+            if not sets:
+                continue
+            agent.peers[p_id] = {
+                "verify": k["sign_verify"], "box": k["box_public"],
+                "current": True,
+                "keys": [{"kid": s["kid"], "verify": s["sign_verify"],
+                          "box": s["box_public"],
+                          "not_before": s.get("not_before"),
+                          "not_after": s.get("not_after")}
+                         for s in sets]}
 
 
 def seed_outgoing_from_case01(agents):

@@ -1,6 +1,6 @@
-# a2a-mail binding 0.1.0-alpha.13 test vectors
+# a2a-mail binding 0.1.0-alpha.14 test vectors
 
-Cases for the a2a-mail binding profile, version `0.1.0-alpha.13`
+Cases for the a2a-mail binding profile, version `0.1.0-alpha.14`
 (binding identifier `tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding` —
 a tag URI (RFC 4151), a name rather than a locator; see `../SPEC.md`),
 produced by running the reference implementation.
@@ -37,14 +37,17 @@ part of this distribution.
     error message contains the given substring.
 - `keys.json` — TEST ONLY keys. Build two agents, `alice` and `bob`,
   from these keys, register each as the other's peer, and use fresh,
-  empty ledgers. One piece of sender state matters: case 02 is the
+  empty ledgers. For cases 09–10, bob's registry entry for alice
+  must additionally hold alice's second key set (the `key_sets` list
+  in `keys.json`: kid `alice-key-2`, validity window 2026) alongside
+  the primary kid-less set. One piece of sender state matters: case 02 is the
   TaskResult answering case 01, and a TaskResult is only accepted
   against the outgoing record of the request it answers — so before
   delivering case 02, record case 01's messageId as sent by alice to
   bob (the reference verifier does this in
   `seed_outgoing_from_case01`).
 - `NN-*.eml` — the inputs. Case `08-replay-of-01` re-delivers case 01's
-  file, so there are 7 files for 8 cases.
+  file, so there are 9 files for 10 cases.
 
 ## Cases
 
@@ -58,6 +61,8 @@ part of this distribution.
 | 06 | `Message.messageId` missing, validly signed | reject (application check) |
 | 07 | Sealed SendMessage (subject task/ctx tags are `-`; ids only inside the seal) | accept after unsealing, reply with a sealed TaskResult |
 | 08 | Replay of case 01 | silently ignored, not executed twice |
+| 09 | SendMessage signed with alice's second key set, naming it in `kid` | accept, reply TaskResult |
+| 10 | Block names the second key set in `kid` but is signed with the first set's key | reject (signature) |
 
 ## Checking an implementation
 

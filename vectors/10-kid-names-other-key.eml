@@ -1,0 +1,37 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-alpha.14 #op:SendMessage #task:- #ctx:-
+Message-ID: <vector-10@a2a-mail.invalid>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A SendMessage from alice (kid names the second key set; the signature is th=
+e first set's).
+
+---A2A-JSON---
+{
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-alpha.14",
+  "from": "alice",
+  "op": "SendMessage",
+  "to": "bob",
+  "nonce": "vector-10-nonce",
+  "sentAt": "2026-12-04T00:00:09+00:00",
+  "kid": "alice-key-2",
+  "request": {
+    "message": {
+      "messageId": "vector-10-msg",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "signed with the wrong key"
+        }
+      ]
+    }
+  },
+  "sig": "2IxQUfCNhf+3MLtmZc9JFKPxIooaws7Y/orGVDBQcTD2OmYAvi1YUVyugbo/S5w4xDY=
+OyFBqIqWAOf+kTZIDCw=3D=3D"
+}
+---END A2A---

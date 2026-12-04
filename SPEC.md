@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.13 — Specification
+# a2a-mail binding 0.1.0-alpha.14 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.13` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.14` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,7 +33,7 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.13**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.14**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
 A2A binding. This version is an **alpha** in the sense of
 Section 12: the specification is not yet frozen, and the wire
@@ -86,10 +86,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.13 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.14 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.13` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.14` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -120,7 +120,7 @@ tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
 subject; if the `a2a` tag does not carry a version *compatible* with
 the receiver's own under the rule of Section 12 (while either side
 is a pre-release — as this beta is — that means exactly
-`v0.1.0-alpha.13`), the mail is not an a2a-mail message of a
+`v0.1.0-alpha.14`), the mail is not an a2a-mail message of a
 compatible version and MUST NOT be processed further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -222,12 +222,13 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.13"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
+| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.14"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
 | `nonce`   | string | REQUIRED | Fresh unique value per block (sender uses a random UUID). MUST be a non-empty string; a receiver MUST reject a block whose `nonce` is missing or empty. Covered by the signature; used for replay protection (Section 9). |
 | `sentAt`  | string | REQUIRED | Sender's send time, ISO-8601 with UTC offset (reference: Python `datetime.now(timezone.utc).isoformat()`, e.g. `2026-12-04T00:00:00.123456+00:00`). Covered by the signature. Receivers MUST require it to be present and parseable and MUST enforce the freshness window of Section 7, step 10 (at most 30 days in the past, at most 1 day in the future). |
+| `kid`     | string | OPTIONAL | The key id of the sender's key set used to sign this block (Section 6, key rotation, since 0.1.0-alpha.14). Covered by the signature. Present exactly when the signing key set carries an id; a receiver MUST verify against the named set and MUST reject an unknown id, a revoked set, and a block whose `sentAt` falls outside the set's validity window (Section 7, steps 7 and 10). A block without `kid` is verified against the sender's kid-less key set. |
 | `request` | object | per op   | See table below. |
 | `task`    | object | per op   | See table below. |
 | `error`   | object | per op   | See table below. |
@@ -252,7 +253,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.13",
+  "version": "0.1.0-alpha.14",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -333,6 +334,61 @@ the Appendix B number examples).
 - Private keys never appear in messages and never leave the owner's
   key store.
 
+### Key sets and rotation (0.1.0-alpha.14)
+
+A peer's registry entry (Section 11) holds one or more **key sets**.
+A key set is one verify (Ed25519) key and one box (X25519) key,
+together with:
+
+- an optional **key id** (`kid`): a string unique among the peer's
+  sets, drawn from the id alphabet of Section 3.1. At most one of a
+  peer's sets is kid-less;
+- an optional **validity window** (`not_before` / `not_after`,
+  ISO-8601 with offset; either bound may be omitted);
+- a **revoked** flag.
+
+Rotation is the overlap of two sets: the operator registers the
+successor set alongside the current one, the peer starts signing
+with the successor, and the predecessor is dropped (or marked
+revoked) once mail signed with it can no longer be in flight.
+The rules that make this work are:
+
+- A block signed with a set that carries an id MUST name it in the
+  block's `kid` field (covered by the signature). A receiver MUST
+  verify the block against exactly the named set: an unknown id is
+  a rejection, and so is a signature that verifies under a
+  *different* set of the same peer.
+- A set marked **revoked** verifies nothing: a receiver MUST reject
+  a block naming it, however valid the signature and however fresh
+  the mail. Revocation is unconditional — it is not a window
+  judgement.
+- The set's **validity window is judged at the block's signed
+  `sentAt`**: a block signed before the window opened or after it
+  closed MUST be rejected, whenever it arrives. (Judging at
+  `sentAt` rather than at arrival keeps mail that was in flight
+  across a rotation valid; the freshness window of Section 7
+  step 10 separately bounds how old a block can be.)
+- A block with no `kid` is verified against the sender's kid-less
+  set; if every set of the peer carries an id, a kid-less block
+  MUST be rejected. A registry entry in the pre-alpha.14 shape — a
+  single `verify`/`box` pair — is exactly one kid-less set with no
+  window, so pre-rotation registries keep working unchanged.
+- **Sealing is keyed, too** (Section 10): the sealed form carries
+  the *recipient's* box key set id in an outer `kid` field, so the
+  recipient knows which of its box private keys opens the mail.
+  The sender seals to the recipient's current set (the one the
+  registry marks current, else the kid-less set, else the usable
+  set whose window opened latest) and MUST NOT seal to a revoked
+  set or one outside its window. A recipient MUST reject a sealed
+  mail whose outer `kid` names a key it does not hold; a retired
+  box key is revoked, for opening purposes, by removing it from
+  the recipient's key store, after which mail sealed to it is
+  refused as an unknown key id.
+- Registering, retiring and revoking sets are **local registry
+  operations**, performed out of band like the initial exchange
+  (Section 11). This version has no in-band key update message;
+  see Section 15.
+
 ## 7. Receiver verification procedure
 
 A receiver MUST process an inbound mail in the following order and MUST
@@ -343,7 +399,7 @@ execute anything, do not record a task, and **do not send any reply**
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
    `a2a` tag does not carry a version compatible with the
    receiver's own (Section 12) — for this beta, exactly
-   `v0.1.0-alpha.13` — this is not an a2a-mail message of a
+   `v0.1.0-alpha.14` — this is not an a2a-mail message of a
    compatible version: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
@@ -355,7 +411,9 @@ execute anything, do not record a task, and **do not send any reply**
    `binding` MUST be the profile identifier and its `version` MUST be
    compatible with the receiver's own (Section 12; else reject);
    decrypt `sealed` with the receiver's
-   own box private key (Section 10). If decryption fails: reject.
+   own box private key (Section 10) — the one the sealed form's
+   outer `kid` names, when it carries one; a `kid` naming a key the
+   receiver does not hold is a rejection. If decryption fails: reject.
    Parse the plaintext as strict JSON (Section 5; it MUST be an
    object), continue with it as the block, and remember that the
    mail arrived sealed (steps 11 and Section 10 depend on it).
@@ -374,20 +432,25 @@ execute anything, do not record a task, and **do not send any reply**
 6. **Known signer.** `block.from` MUST be a string naming a peer
    registered in the receiver's peer registry, else reject
    ("unknown signer").
-7. **Signature.** `sig` MUST be present and MUST verify as an Ed25519
-   signature by that peer's verify key over the canonical JSON of the
-   block with `sig` removed, else reject ("signature verification
-   failed"). Malformed key or signature material counts as "does not
-   verify", never as an internal error.
+7. **Signature.** The block's `kid`, when present, selects the
+   sender's key set (Section 6): an unknown key id is a rejection,
+   and a set marked revoked is a rejection regardless of the
+   signature. `sig` MUST be present and MUST verify as an Ed25519
+   signature by the selected set's verify key over the canonical
+   JSON of the block with `sig` removed, else reject ("signature
+   verification failed"). Malformed key or signature material counts
+   as "does not verify", never as an internal error.
 8. **Recipient.** `block.to` MUST equal the receiver's own agent id,
    else reject. (The field is signed, so this check is meaningful
    only after step 7.)
 9. **Nonce.** `block.nonce` MUST be present, a string, and non-empty,
    else reject.
-10. **Freshness.** `block.sentAt` MUST be present, parseable as
-    ISO-8601 with an offset, at most 30 days before the receiver's
-    current time, and at most 1 day after it, else reject. (The field
-    is signed, so this window cannot be forged without the key.)
+10. **Freshness and key validity.** `block.sentAt` MUST be present,
+    parseable as ISO-8601 with an offset, at most 30 days before the
+    receiver's current time, and at most 1 day after it, else reject.
+    (The field is signed, so this window cannot be forged without the
+    key.) The signing key set's validity window (Section 6) MUST
+    cover `sentAt`, else reject.
 11. **Subject/block consistency (op).** The subject `op` tag MUST equal
     `block.op` when the block arrived in the clear, and MUST be
     `Sealed` if and only if the block arrived sealed, else reject.
@@ -896,18 +959,27 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   `(destination peer, messageId)` (with the task id, once known). A
   `TaskResult` is accepted only against this record or against a task
   already held in the sender's scope.
-- **Delivery and crash semantics (at-most-once per mail, recovery by
-  messageId).** The nonce claim of Section 7 step 13 is committed
-  before dispatch, so one *mail* is dispatched at most once: if the
-  process dies after the claim, a re-delivery of that same mail
-  (same nonce) is silently ignored. That is not the end of the
-  protocol, because the sender recovers by re-sending the same
+- **Delivery and crash semantics (one transaction per receive,
+  recovery by messageId).** One receive runs as a single ledger
+  transaction (since 0.1.0-alpha.14): the nonce claim of Section 7
+  step 13, the task commit and the message-index write commit
+  together or not at all. If the process dies before the commit,
+  the ledger holds no trace of the mail — it is exactly as if the
+  mail had not arrived, and a re-delivery is processed normally.
+  If the process dies after the commit, a re-delivery of that same
+  mail (same nonce) is silently ignored by the claim. Either way,
+  the protocol does not depend on the mail channel's reliability,
+  because the sender can also recover by re-sending the same
   *message* — the same `messageId` under a **fresh nonce**:
   - If the task produced by that message was committed to the ledger,
     the re-send is answered idempotently with the stored task and the
     handler MUST NOT run again. This holds even when the message
-    index itself was never written (the crash fell between the task
-    write and the index write): the receiver finds the committed task
+    index itself was never written — a state a ledger written by a
+    pre-0.1.0-alpha.14 implementation can be in (its task write and
+    index write were separate transactions, and the crash fell
+    between them; since alpha.14 the two commit together, so the gap
+    no longer arises, and the recovery below is what heals a ledger
+    that carries it): the receiver finds the committed task
     by the `messageId` in its history and rebuilds the index. The
     history find is **cross-checked** before it is trusted: the
     history entry carrying that `messageId` MUST carry the same
@@ -940,10 +1012,11 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
     fingerprint in the current form.
   - If no task was committed, the re-send executes the message (for
     the first time, as far as the ledger is concerned).
-  In other words, the claim makes each mail at-most-once, the
-  messageId makes the *operation* idempotent once its result is
-  committed, and a crash in between is healed by exactly one
-  fresh-nonce re-send. A handler whose effects live outside the
+  In other words, the transaction makes each receive
+  all-or-nothing, the claim makes a committed mail at-most-once,
+  the messageId makes the *operation* idempotent once its result
+  is committed, and a crash before the commit is healed by simply
+  delivering the mail again. A handler whose effects live outside the
   ledger (an external side effect performed before the task commit)
   is outside this guarantee, as in any at-least-once system.
 - The reference implementation stores all of this in one SQLite
@@ -952,8 +1025,9 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   index, outgoing records — each keyed by `(peer, id)`: every entry
   is inserted, updated or deleted on its own row, and the store is
   never rewritten whole. Every mutation runs as a single
-  `BEGIN IMMEDIATE` transaction, so the read, the decision and the
-  write of one receive — deduplication, the nonce claim, the task
+  `BEGIN IMMEDIATE` transaction, and one receive runs as one such
+  transaction end to end, so the read, the decision and the write
+  of one receive — deduplication, the nonce claim, the task
   commit — are atomic, and two receivers (threads or processes)
   cannot both accept the same mail. The database runs in WAL mode
   with `synchronous=FULL`: a committed transaction survives power
@@ -963,8 +1037,15 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   once**, on first open: the JSON layouts are the stamped nested
   layout, the same layout without a stamp, and the earliest flat
   `"<peer>:<id>"` key layout — a flat file is first normalised to
-  the nested layout, and the entries are then imported in a single
-  transaction. The original JSON file is renamed to
+  the nested layout, and the entries are then imported. The
+  migration is itself atomic (0.1.0-alpha.14): the database is built
+  at a temporary path — schema creation and the import in a single
+  transaction — and swapped into place only once it is complete,
+  so an interrupted migration leaves the JSON original untouched
+  and is redone on the next open (and the one intermediate state
+  of the swap — original renamed, database not yet in place — is
+  healed by promoting the finished temporary database). The
+  original JSON file is renamed to
   `<path>.pre-sqlite.bak` and kept as a backup — never overwritten
   or deleted. A stamped JSON file is authoritative as-is, even if
   a key in it happens to contain `":"`. A file that already uses
@@ -997,8 +1078,16 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.13", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.14", "sealed": "<base64>"}
   ```
+
+  When the recipient's box key set carries a key id, the sealed
+  form carries it as an additional field, `"kid": "<key id>"`
+  (0.1.0-alpha.14): the id sits OUTSIDE the seal by necessity — the
+  recipient must know which of its box private keys opens the
+  mail before it can read anything inside — and it names a key,
+  never content. A sealed form without `kid` is opened with the
+  recipient's kid-less (primary) box key.
 
 - The subject `op` tag is `Sealed`, and the `task` and `ctx` tags
   are `-`: since 0.1.0-alpha.12 the real task id and context id of
@@ -1024,13 +1113,21 @@ A sender MAY seal a block to the recipient:
 ## 11. Peer registry and key exchange
 
 Each agent keeps a peer registry mapping an agent id to that peer's
-`verify` (Ed25519) and `box` (X25519) public keys. A message whose
-`from` is not in the registry is rejected (Section 7, step 6).
+key sets (Section 6): one or more sets, each a `verify` (Ed25519)
+and `box` (X25519) public key pair, optionally named by a key id and
+carrying a validity window and a revocation flag. A registry entry
+in the original shape — a single `verify`/`box` pair — is one
+kid-less key set. A message whose `from` is not in the registry is
+rejected (Section 7, step 6), and so is one naming a key id the
+registry does not hold for that sender.
 
 How keys are exchanged is deliberately out of scope for this profile,
 but it MUST happen once, out of band, over a channel the operator
 trusts, before first use: the trustworthiness of the whole profile
-rests on the registry containing the *right* keys. Public keys are not
+rests on the registry containing the *right* keys. The same holds
+for every later registry change — registering a successor key set,
+retiring one, marking one revoked (Section 6): all are local,
+out-of-band operations. Public keys are not
 secret; private keys are never exchanged. Distributions of this
 specification and its reference implementation MUST NOT bundle any
 operational keys (test vectors use dedicated, clearly labelled
@@ -1045,7 +1142,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.13**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b1`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
+  The current version is **0.1.0-alpha.14**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b2`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
 - A receiver MUST reject any block whose `binding` it does not
   recognise, and any block whose `version` is not *compatible* with
   its own (Section 7, step 4). There is no negotiation. The
@@ -1054,7 +1151,7 @@ TEST ONLY keys).
     components with an optional pre-release suffix is never
     compatible;
   - a numeric component with a leading zero does not parse at
-    all — `00.1.0-alpha.13` is not a spelling of `0.1.0-alpha.13`, and
+    all — `00.1.0-alpha.14` is not a spelling of `0.1.0-alpha.14`, and
     neither is a numeric pre-release identifier with a leading
     zero (`0.1.0-alpha.013`): the scheme is SemVer's, and SemVer
     forbids leading zeroes in numeric identifiers (this rejection
@@ -1398,6 +1495,45 @@ TEST ONLY keys).
   unchanged. Item **(A)** of the alpha.12 proposal — signing-key
   rotation — is NOT in alpha.13 either: it moves to alpha.14 or after
   (Section 15).
+- **Changes in 0.1.0-alpha.14** relative to 0.1.0-alpha.13. One wire
+  change — item **(A)** of the alpha.12 proposal, taken as a decided
+  matter under the beta rule — and two reference-implementation
+  fixes from the alpha.13 re-verification, with no other wire
+  change. **(A) Signing-key rotation** (Sections 4, 6, 7, 10,
+  11): a peer's registry entry holds one or more key sets; a set
+  may carry a key id (`kid`), a validity window and a revocation
+  flag. A block signed with an id-carrying set names it in the
+  new signed `kid` field, and the receiver verifies against
+  exactly that set — an unknown id, a revoked set, and a `sentAt`
+  outside the set's window are rejections. The sealed form gains
+  an outer `kid` naming the recipient's box key set, so the
+  recipient knows which of its box keys opens the mail. A
+  registry entry in the pre-alpha.14 shape is a single kid-less
+  set, and blocks for it carry no `kid`: the shapes coexist per
+  peer, but a alpha.14 block naming a `kid` is not understood by a
+  alpha.13 receiver — and under the compatibility rule the two
+  betas do not interoperate anyway (each accepts only its own
+  version while either side is a pre-release). Key registration,
+  retirement and revocation are local, out-of-band registry
+  operations; in-band key update notification remains a
+  post-1.0.0 item (Section 15). The two fixes, both in the
+  reference implementation's ledger (Section 9): (1) one receive
+  is now literally one transaction — in alpha.13 the nonce claim,
+  the task commit and the message-index write each committed
+  separately, so the atomicity Section 9 states for a receive did
+  not hold of the implementation, and a crash between the claim
+  and the task commit left a spent nonce with no task (recovery
+  was a fresh-nonce re-send, as before); now the three commit
+  together or not at all, and a crash anywhere in a receive
+  leaves no trace. (2) The JSON-to-SQLite migration is atomic:
+  alpha.13 created the database at the ledger path and imported
+  into it, so a crash between the creation and the import left
+  an empty database that the next open mistook for the migrated
+  store (the JSON backup was kept, but never re-read); now the
+  database is built at a temporary path — schema and import in a
+  single transaction — and swapped into place only once
+  complete, and an interrupted migration is redone on the next
+  open.
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.
@@ -1433,9 +1569,12 @@ TEST ONLY keys).
   nothing but parsing, one decryption attempt at most, and one
   signature check.
 - **Key compromise.** A compromised signing key is a compromised
-  identity: the operator removes the peer entry (or replaces the key
-  via a fresh out-of-band exchange). This profile has no in-band key
-  rotation.
+  identity until the operator acts: the operator marks the peer's
+  key set revoked in the registry (Section 6) — from that moment it
+  verifies nothing, even inside its validity window — or removes
+  the peer entry altogether. Rotation to a successor key set is
+  likewise an out-of-band registry operation; this profile has no
+  in-band key update message (Section 15).
 
 ## 14. Test vectors
 
@@ -1480,12 +1619,16 @@ names a boundary of what the profile currently promises.
   message: it executes again. Idempotent re-answering is
   guaranteed only while at least one of the two records survives,
   and the retention rules of Section 9 are sized to that end.
-- **No key rotation.** Each peer has exactly one signing key and
-  one box key in the registry. There is no key id, no validity
-  window, and no in-band rollover or revocation: replacing a key
-  is a fresh out-of-band exchange (Sections 11, 13). Per-peer key
-  sets with key ids are a decided item for a later version
-  (0.1.0-alpha.14; Section 12) and are NOT part of this version.
+- **Key sets are local configuration; there is no in-band key
+  update.** Since 0.1.0-alpha.14 a peer may hold several key sets
+  with key ids, validity windows and revocation (Section 6), and
+  rotation is an overlap of two registered sets. But registering,
+  retiring and revoking a set are out-of-band registry operations
+  (Sections 11, 13): a peer that rotates without telling you out
+  of band is indistinguishable from an unknown key id, and there
+  is no message in this version by which a peer can announce a
+  new key. In-band key update notification is a post-1.0.0 item
+  and is NOT part of this version.
 - **Plain mail is readable on the path.** An unsealed block —
   including its summary — can be read by every relay and mailbox
   that handles the mail. Only the sealed form (Section 10)

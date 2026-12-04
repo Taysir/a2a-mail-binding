@@ -5,7 +5,18 @@
    "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIHNpZ24jIyM=",
    "sign_verify": "eJb1ceDYz3D1hXeJ4OHzsf1qOW7Z2tdRBW3oKpdbOpk=",
    "box_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIGJveCMjIyM=",
-   "box_public": "Lu9SdNuwg/2IeXVHKL0hsSa304ZtlqtmTv+8aXbWjTA="
+   "box_public": "Lu9SdNuwg/2IeXVHKL0hsSa304ZtlqtmTv+8aXbWjTA=",
+   "key_sets": [
+    {
+     "kid": "alice-key-2",
+     "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIHMyIyMjIyM=",
+     "sign_verify": "XOQ07WIt2Pq4rwpfFf82Dil9xxp4H3xE2rifDWsNWxM=",
+     "box_private": "YTJhLW1haWwgVEVTVCBPTkxZIGFsaWNlIGIyIyMjIyM=",
+     "box_public": "QVpySXS8pGDfKqaXv0QMuNjraYU2vmSAw2eANySh9Vc=",
+     "not_before": "2026-01-01T00:00:00+00:00",
+     "not_after": "2027-01-01T00:00:00+00:00"
+    }
+   ]
   },
   "bob": {
    "sign_private": "YTJhLW1haWwgVEVTVCBPTkxZIGJvYiBzaWduIyMjIyM=",

@@ -30,6 +30,15 @@ Robustness properties:
   first has committed, and then sees the committed claim. A claim
   can be released (release_processed) when processing fails before
   any effect, so a legitimate retry is not silently swallowed.
+  Operations can also be grouped explicitly with `transaction()`:
+  everything a group writes commits together or not at all.
+  MailAgent.receive runs as one such group (0.1.0-alpha.14), so the
+  nonce claim, the task commit and the message-index write of one
+  receive are a single transaction — a crash anywhere in the
+  receive leaves no trace in the ledger, and the mail can simply
+  be delivered again. (Before alpha.14 each write committed on its
+  own; the crash-recovery cross-check of Section 9 exists for
+  ledgers written that way.)
 - Durability matches the fsync discipline of the JSON-file store
   this replaces: the database runs in WAL mode with
   `synchronous=FULL`, so a committed transaction survives power
@@ -70,6 +79,18 @@ Robustness properties:
   deleted. Tasks that arrive through the flat migration (or that
   predate task update times) are given the migration time as the
   start of their retention clock.
+- The migration itself is atomic (0.1.0-alpha.14): the database is
+  built at a temporary path — schema creation and the import in
+  ONE transaction — and only then swapped into place (the JSON
+  original becomes the backup, the finished database takes the
+  path). A crash therefore leaves either the untouched JSON file
+  (the migration is simply redone on the next open) or the
+  finished database; the one intermediate state — original
+  renamed, database not yet in place — is healed on the next open
+  by promoting the completed temporary database. (Before alpha.14
+  the database was created at the ledger path itself, so a crash
+  between creating it and importing left an empty database that
+  the next open mistook for the migrated store.)
 - The `data` attribute is a read-only SNAPSHOT of the whole store
   in the legacy nested-dict shape ({"tasks": {peer: {id: task}},
   "task_times": ..., "processed": ..., "messages": ...,
@@ -81,6 +102,7 @@ import copy
 import json
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -97,6 +119,7 @@ TERMINAL_STATES = {
 }
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
+_MIGRATE_TMP_SUFFIX = ".migrate-tmp"  # see _migrate_json
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS tasks (
@@ -201,6 +224,10 @@ def _migrate_flat_keys(data: dict):
 class Ledger:
     def __init__(self, path: str):
         self.path = path
+        # The ambient connection of `transaction()`, per thread:
+        # a Ledger shared across threads gives each thread its own
+        # transaction (and its own connection).
+        self._local = threading.local()
         self._ensure_store()
 
     # ---------- store setup and the one-time JSON migration ----------
@@ -213,28 +240,22 @@ class Ledger:
         return conn
 
     def _ensure_store(self):
+        tmp_path = self.path + _MIGRATE_TMP_SUFFIX
+        if not os.path.exists(self.path) and os.path.exists(tmp_path):
+            # A migration was interrupted after the JSON original
+            # had been renamed to its backup and before the finished
+            # database was moved into place. The database at the
+            # temp path is complete — it was fully committed before
+            # the renames began — so promote it.
+            self._remove_stale_sidecars()
+            os.replace(tmp_path, self.path)
+            self._discard_file(tmp_path)
         if os.path.exists(self.path) and os.path.getsize(self.path) > 0:
             with open(self.path, "rb") as f:
                 magic = f.read(len(_SQLITE_MAGIC))
             if magic != _SQLITE_MAGIC:
                 # A JSON-era ledger file: migrate it exactly once.
-                data, migrated_flat = self._load_legacy_json()
-                os.replace(self.path, self._backup_path())
-                self._remove_stale_sidecars()
-                conn = self._connect()
-                try:
-                    self._create_schema(conn)
-                    conn.execute("BEGIN IMMEDIATE")
-                    try:
-                        self._import_json(conn, data)
-                        if migrated_flat:
-                            self._prune(conn)
-                        conn.execute("COMMIT")
-                    except BaseException:
-                        conn.execute("ROLLBACK")
-                        raise
-                finally:
-                    conn.close()
+                self._migrate_json()
                 return
         conn = self._connect()
         try:
@@ -242,18 +263,73 @@ class Ledger:
         finally:
             conn.close()
 
+    def _migrate_json(self):
+        """Migrate the JSON-era ledger at self.path into a SQLite
+        database, atomically: the database is built at a temporary
+        path — schema creation and the import in ONE transaction —
+        and swapped into place only once it is complete. A crash
+        before the swap leaves the JSON original untouched and the
+        migration is redone on the next open; a crash between the
+        two renames of the swap is healed by the promotion in
+        _ensure_store."""
+        data, migrated_flat = self._load_legacy_json()
+        tmp_path = self.path + _MIGRATE_TMP_SUFFIX
+        # A leftover temp database is from an interrupted attempt:
+        # its transaction never committed (or it was never
+        # promoted), so it is discarded and the migration redone
+        # from the JSON original, which is still in place.
+        self._discard_file(tmp_path)
+        conn = sqlite3.connect(tmp_path, timeout=30.0,
+                               isolation_level=None)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._schema_statements(conn)
+                self._import_json(conn, data)
+                if migrated_flat:
+                    self._prune(conn)
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+        # The database is complete and committed. Swap it into
+        # place: the JSON original becomes the backup, then the
+        # database takes the path.
+        os.replace(self.path, self._backup_path())
+        self._remove_stale_sidecars()
+        os.replace(tmp_path, self.path)
+        self._discard_file(tmp_path)
+
+    @staticmethod
+    def _discard_file(path):
+        """Remove a file and any SQLite sidecars it may have."""
+        for candidate in (path, path + "-wal", path + "-shm"):
+            if os.path.exists(candidate):
+                os.remove(candidate)
+
     def _create_schema(self, conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in _SCHEMA:
-                conn.execute(statement)
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                conn.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
+            self._schema_statements(conn)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+
+    def _schema_statements(self, conn):
+        """The schema and the format stamp. Caller holds the
+        transaction (the migration runs these and the import in
+        one transaction; a fresh store wraps them in one of its
+        own)."""
+        for statement in _SCHEMA:
+            conn.execute(statement)
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            conn.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
 
     def _backup_path(self) -> str:
         base = self.path + ".pre-sqlite.bak"
@@ -345,11 +421,63 @@ class Ledger:
 
     # ---------- transactions ----------
 
+    def _ambient_conn(self):
+        return getattr(self._local, "conn", None)
+
+    @contextmanager
+    def transaction(self):
+        """Run a group of ledger operations as ONE `BEGIN IMMEDIATE`
+        transaction: everything the group writes commits together
+        or not at all. MailAgent.receive runs as one such group
+        (SPEC Section 9): the nonce claim, the task commit and the
+        message-index write of one receive are a single transaction,
+        so a crash anywhere in the receive leaves no trace and the
+        mail can simply be delivered again.
+
+        Nested use joins the ambient transaction — only the
+        outermost call begins, commits and rolls back — so an
+        exception raised inside a joined section must be allowed
+        to propagate to the outermost call; catching it inside
+        would continue a group whose earlier writes the caller
+        believes undone. The ambient connection is per-thread."""
+        conn = self._ambient_conn()
+        if conn is not None:
+            self._local.depth += 1
+            try:
+                yield conn
+            finally:
+                self._local.depth -= 1
+            return
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self._local.conn = conn
+            self._local.depth = 1
+            try:
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
+        finally:
+            self._local.conn = None
+            self._local.depth = 0
+            conn.close()
+
     @contextmanager
     def _write_txn(self):
         """One BEGIN IMMEDIATE transaction: the read, the decision
         and the write of a single ledger operation are atomic, and
-        writers in other processes serialise on it."""
+        writers in other processes serialise on it. Inside a
+        `transaction()` group the ambient connection is used and
+        nothing is begun or committed here — the group decides."""
+        conn = self._ambient_conn()
+        if conn is not None:
+            yield conn
+            return
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -366,6 +494,13 @@ class Ledger:
 
     @contextmanager
     def _read_conn(self):
+        conn = self._ambient_conn()
+        if conn is not None:
+            # Inside a transaction group, reads go through the
+            # group's connection so they see the group's own
+            # earlier writes.
+            yield conn
+            return
         conn = self._connect()
         try:
             yield conn
