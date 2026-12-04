@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.6 — Specification
+# a2a-mail binding 0.1.0-alpha.7 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.6` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.7` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,7 +33,7 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.6**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.7**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
 A2A binding. The profile identifier carried in messages is a tag URI
 (RFC 4151) — a name, not a locator; it does not resolve (Section 4). The text of this
@@ -80,10 +80,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.6 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.7 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.6` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.7` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -101,12 +101,18 @@ The subject carries routing tags. A sender MUST produce exactly:
   *ends* in a newline is outside the set and MUST NOT be composed
   either (in several regex dialects an end anchor such as `$` also
   matches just before a trailing newline; the rule here is a full
-  match of the entire id, nothing less).
+  match of the entire id, nothing less). The 128-character cap binds
+  receivers as well: a block carrying a `messageId`, `contextId` or
+  `taskId` (in a `SendMessage` message, a `GetTask` request id, or a
+  `TaskResult` task) longer than 128 characters fails payload
+  validation (Section 7). The character set remains a sender-side
+  rule — to a receiver the ids are opaque — but their length is
+  capped on both sides.
 
 Tags are separated by single spaces in sender output. A receiver extracts
 tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
-subject; if the `a2a` tag is not exactly `v0.1.0-alpha.6`, the mail is
-not an a2a-mail/0.1.0-alpha.6 message and MUST NOT be processed
+subject; if the `a2a` tag is not exactly `v0.1.0-alpha.7`, the mail is
+not an a2a-mail/0.1.0-alpha.7 message and MUST NOT be processed
 further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -194,8 +200,8 @@ these fields:
 
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
-| `binding` | string | REQUIRED | The profile identifier: exactly `"tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its ID-prefixed form — the numeric prefix is the owner's immutable GitHub user ID, which survives username changes, and the noreply address exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.6"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
+| `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
+| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.7"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -224,8 +230,8 @@ Example (plain `SendMessage`, abbreviated):
 
 ```json
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.6",
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
+  "version": "0.1.0-alpha.7",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -314,8 +320,8 @@ execute anything, do not record a task, and **do not send any reply**
 (Section 8.4). Rejected mail is ordinary mail, never a task.
 
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
-   `a2a` tag is not `v0.1.0-alpha.6`, this is not an
-   a2a-mail/0.1.0-alpha.6 message: stop.
+   `a2a` tag is not `v0.1.0-alpha.7`, this is not an
+   a2a-mail/0.1.0-alpha.7 message: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
    (Section 3.2) with the strict parsing rules of Section 5
@@ -324,14 +330,14 @@ execute anything, do not record a task, and **do not send any reply**
    block MUST be a JSON object, else reject.
 3. **Unsealing.** If the block contains a `sealed` field: the block's
    `binding` MUST be the profile identifier and its `version` MUST be
-   `"0.1.0-alpha.6"` (else reject); decrypt `sealed` with the receiver's
+   `"0.1.0-alpha.7"` (else reject); decrypt `sealed` with the receiver's
    own box private key (Section 10). If decryption fails: reject.
    Parse the plaintext as strict JSON (Section 5; it MUST be an
    object), continue with it as the block, and remember that the
    mail arrived sealed (steps 11 and Section 10 depend on it).
 4. **Binding id and version.** `block.binding` MUST be exactly the
    profile identifier of Section 4 and `block.version` MUST be exactly
-   `"0.1.0-alpha.6"`, else reject.
+   `"0.1.0-alpha.7"`, else reject.
 5. **Operation.** `block.op` MUST be a non-empty string, else reject.
    Whether the operation is *supported* is decided at dispatch
    (step 13): a fully verified mail naming an operation A2A defines
@@ -461,8 +467,8 @@ the *message*, not of the id alone: when the receiver records the
 message in its index, it MUST also record a **fingerprint** of the
 message, and what the fingerprint covers defines what "the same
 request" means. The fingerprint covers exactly the message-defining
-content — the message's `messageId`, `contextId`, `taskId` and
-`parts` (the reference implementation stores the SHA-256 of the JCS
+content — the message's `messageId`, `contextId`, `taskId`, `role`
+and `parts` (the reference implementation stores the SHA-256 of the JCS
 canonical form, Section 5, of that projection of
 `SendMessageRequest.message`). The request's `configuration` and
 `metadata` are NOT part of the fingerprint: configuration steers how
@@ -485,8 +491,10 @@ has exactly the semantics and rules of `GetTask`'s parameter
 call — the fresh result and the idempotent re-answer alike — MUST
 NOT carry more than the most recent `historyLength` history entries;
 `0` returns an empty history. Trimming affects only the reply; the
-stored task is never mutated. A value that is not a non-negative
-integer (negative, non-integer, boolean) is answered with `Error`
+stored task is never mutated. A value that is not an integer in
+range (negative, non-integer, boolean, or larger than 2^31 − 1 —
+the int32 range of the underlying A2A field, above which the value
+is not expressible in the payload at all) is answered with `Error`
 `{"code": -32602, "message": "InvalidParamsError"}` and the handler
 does not run.
 
@@ -576,10 +584,14 @@ returned task's `history` MUST be limited to its most recent
 `historyLength` entries (the A2A semantics of the parameter):
 `historyLength: 0` returns an empty history, and a value larger than
 the history returns it whole. Trimming affects only the reply; the
-stored task is never mutated by a query. `historyLength` MUST be a
-non-negative integer; any other value (negative, non-integer, boolean)
-is answered with `Error`
-`{"code": -32602, "message": "InvalidParamsError"}`.
+stored task is never mutated by a query. `historyLength` MUST be an
+integer in range — non-negative and no larger than 2^31 − 1, the
+int32 range of the underlying A2A field; any other value (negative,
+non-integer, boolean, or above that range) is answered with `Error`
+`{"code": -32602, "message": "InvalidParamsError"}` — the same
+answer `SendMessage` gives for its `configuration.historyLength`
+(Section 8.1), so the two operations never diverge on this
+parameter.
 
 ### 8.3 TaskResult and Error (terminal, no reply)
 
@@ -772,7 +784,14 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
     by the `messageId` in its history and rebuilds the index. The
     history find is **cross-checked** before it is trusted: the
     history entry carrying that `messageId` MUST carry the same
-    message content (`parts`) as the re-sent message. If it does
+    message content (`parts`) as the re-sent message. The parts are
+    compared after normalization through the payload codec: the
+    stored history is written in the codec's output form, which
+    omits default-valued fields, while a re-sent message may spell
+    those same defaults out (an empty `mediaType`, an empty
+    `filename`) — two spellings of the same parts are the same
+    content, and a faithful re-send MUST NOT be refused over them.
+    If it does
     not, the find proves nothing about this message — the re-send is
     a reuse of the `messageId` with a different message and is
     answered `InvalidParamsError` as in Section 8.1, and the receiver
@@ -796,7 +815,15 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   layout **exactly once**, on the first load that finds the stamp
   absent, and the stamp is written as part of that same save (a
   stamped file is authoritative as-is, even if a key in it happens
-  to contain `":"`). Tasks that arrive through the migration, and
+  to contain `":"`). A file that already uses the nested layout is
+  not a legacy file even while it carries no stamp: the nested
+  iterations also carry the task-update-times map, which the flat
+  layout never had, so a stamp-less file WITH that map is recognised
+  as nested and only the stamp is written for it. (Detecting legacy
+  entries by shape alone misread such a file: for a peer id
+  containing `":"` whose message index held an entry under the id
+  `at`, the nested map itself looked like a legacy entry and the
+  migration corrupted the index on first load.) Tasks that arrive through the migration, and
   any stored task that predates task update times, are given the
   migration time as the start of their retention clock. Every
   mutation reloads and rewrites the file under an advisory file lock,
@@ -820,7 +847,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.6", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.7", "sealed": "<base64>"}
   ```
 
 - The subject `op` tag is `Sealed`; the `task` and `ctx` tags still
@@ -863,7 +890,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.6**.
+  The current version is **0.1.0-alpha.7**.
 - A receiver MUST reject any block whose `binding` or `version` value
   it does not recognise (Section 7, step 4). There is no negotiation.
 - **Pre-release stages.** While the version is **0.x**, the suffix
@@ -1018,6 +1045,34 @@ TEST ONLY keys).
   agent's own email address (Sections 1, 4; item H); and the
   version itself moves to 0.1.0-alpha.6 to restore monotonic
   ordering, as described above (item I).
+  Changes in 0.1.0-alpha.7 relative to 0.1.0-alpha.6, all from the
+  0.1.0-alpha.6 re-verification review: the profile identifier's
+  tag authority is the same GitHub noreply address in its legacy
+  form, `tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding`,
+  replacing the ID-prefixed form — the `+` of that form falls
+  outside the `emailAddress` grammar of RFC 4151, and the legacy
+  form is equally the address GitHub assigns while staying inside
+  the grammar; it presupposes the username stays with the owner,
+  and the tag's date anchors the minting so the identifier does not
+  break if it later changes hands (Sections 1, 4; item 1); the
+  crash-recovery cross-check of Section 9 compares `parts` after
+  normalization through the payload codec, so a re-send spelling
+  out default-valued fields the codec's output form omits (an empty
+  `mediaType`, an empty `filename`) is the same content and is no
+  longer refused (item 2); a stamp-less ledger file that already
+  uses the nested layout — recognised by its task-update-times map,
+  which the flat layout never had — is no longer run through the
+  shape-based migration, which corrupted one message index on first
+  load (a peer id containing `":"`, an entry under the id `at`;
+  Section 9; item 3); the idempotency fingerprint of Section 8.1
+  also covers the message's `role`, so a re-send that changes only
+  the role is a different message and is refused (item 4); and the
+  128-character id cap of Section 3.1 now binds receivers as well —
+  a longer id in a received block fails payload validation — while
+  `historyLength` is bounded by the int32 range of the underlying
+  A2A field in both operations, so a value above it is answered
+  -32602 by `SendMessage` exactly as by `GetTask` (Sections 3.1,
+  8.1, 8.2; item 5).
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.

@@ -1,6 +1,6 @@
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.6",
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
+  "version": "0.1.0-alpha.7",
   "warning": "TEST ONLY keys (see keys.json). The .eml files are inputs produced by the reference implementation; expected outcomes are what a conforming receiver must produce when the cases are delivered in the listed order to fresh agents whose peer registries contain the alice/bob test keys. Verification injects the receiver clock near each block's signed sentAt, so the cases do not expire with the 30-day freshness window. For case 02, the verifier first seeds alice's ledger with the outgoing record for case 01's message, as alice would hold after composing it (a TaskResult is only accepted against such a record).",
   "keys": "keys.json",
   "cases": [

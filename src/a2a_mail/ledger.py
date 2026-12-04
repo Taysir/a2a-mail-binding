@@ -38,9 +38,16 @@ Storage is one JSON file. Robustness properties:
 - The file carries a format stamp ("format": FORMAT_VERSION). The
   migration from the legacy flat "<peer>:<id>" key layout runs ONLY
   when the stamp is absent — exactly once — and the stamp is written
-  as part of that same save. Tasks that arrive through the migration
-  (or that predate task update times) are given the migration time
-  as the start of their retention clock.
+  as part of that same save. A file that already uses the nested
+  layout is recognised by its task-update-times map ("task_times",
+  which the flat layout never had): for such a file the migration
+  is skipped and only the stamp is written. (Shape-sniffing the
+  nested maps for legacy entries misread one of them — a peer id
+  containing ":" whose message index held an entry under the id
+  "at" — and corrupted the index on first load; 0.1.0-alpha.7.)
+  Tasks that arrive through the migration (or that predate task
+  update times) are given the migration time as the start of their
+  retention clock.
 - The nonce check-and-set is a single locked operation
   (claim_processed), so two concurrent receivers cannot both pass the
   replay check for the same nonce. A claim can be released
@@ -114,6 +121,17 @@ class Ledger:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 self.data = json.load(f)
+            # A file carrying "task_times" already uses the nested
+            # layout — that map was introduced together with it, and
+            # the legacy flat layout never had it. Such a file is
+            # NOT a migration candidate even while it has no format
+            # stamp (files written by the first nested iteration):
+            # running the shape-based migration over nested maps
+            # corrupted a message index whose peer id contained ":"
+            # and whose entry id was "at" (the nested map then has
+            # an "at" key, which the legacy-entry heuristic mistook
+            # for a flat entry's timestamp field).
+            already_nested = "task_times" in self.data
             self.data.setdefault("tasks", {})
             self.data.setdefault("task_times", {})
             self.data.setdefault("processed", {})
@@ -121,11 +139,13 @@ class Ledger:
             self.data.setdefault("outgoing", {})
             if self.data.get("format") != FORMAT_VERSION:
                 # No format stamp: this file predates the stamp, so
-                # the legacy-layout migration runs — this once. The
+                # the legacy-layout migration runs — this once, and
+                # only for a file that is not already nested. The
                 # stamp is written in the same save, so no later load
                 # ever migrates again (a stamped file is authoritative
                 # as-is, even if a key in it happens to contain ":").
-                self._migrate_flat_keys()
+                if not already_nested:
+                    self._migrate_flat_keys()
                 self.data["format"] = FORMAT_VERSION
                 self._save()
 

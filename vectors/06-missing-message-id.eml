@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.6 #op:SendMessage #task:- #ctx:-
+Subject: #a2a:v0.1.0-alpha.7 #op:SendMessage #task:- #ctx:-
 Message-ID: <vector-06@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
@@ -10,9 +10,9 @@ A2A SendMessage from alice (missing messageId).
 
 ---A2A-JSON---
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mai=
-l-binding",
-  "version": "0.1.0-alpha.6",
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-alpha.7",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -28,7 +28,7 @@ l-binding",
       ]
     }
   },
-  "sig": "IjASrAQgJ6VsbsZuKquZeXbcU4GORAnEyz6sI78AQOwQxJcivUudkPSTdpruVcLyJ9E=
-g2FLMH6XlGxWGGMUgCg=3D=3D"
+  "sig": "gkNbKKOMxh1xJeS9qdosAf815y9GhW18dlD0M7i2pxPKHM2PkNH0xRywYDo57iENxmA=
+a8sR+orhw3nLelMPlDg=3D=3D"
 }
 ---END A2A---

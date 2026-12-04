@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.6 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.7 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.6",
+    "version": "0.1.0-alpha.7",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.6",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.7",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -55,16 +55,18 @@ A2A v1.0 semantics honoured here:
 - SendMessage honours configuration.historyLength exactly like
   GetTask: the TaskResult reply's history is trimmed to the most
   recent N entries (the stored task is never mutated), and an invalid
-  value is answered InvalidParamsError (-32602).
+  value — not an integer, negative, a boolean, or larger than the
+  int32 range of the underlying A2A field — is answered
+  InvalidParamsError (-32602) by both operations alike.
 - Idempotency is on (sender, messageId) AND the message itself: the
   receiver records a fingerprint of the message-defining content —
-  the message's messageId, contextId, taskId and parts, and nothing
-  else. The request's configuration and metadata are NOT part of the
-  fingerprint (they steer or annotate a request; they do not change
-  what the message asks), so a re-send that only changes them is
-  still the same request. A re-send of the same messageId carrying a
-  DIFFERENT message is answered InvalidParamsError (-32602), never
-  the stored task.
+  the message's messageId, contextId, taskId, role and parts, and
+  nothing else. The request's configuration and metadata are NOT
+  part of the fingerprint (they steer or annotate a request; they do
+  not change what the message asks), so a re-send that only changes
+  them is still the same request. A re-send of the same messageId
+  carrying a DIFFERENT message is answered InvalidParamsError
+  (-32602), never the stored task.
 - A handler result whose status.state is missing or
   TASK_STATE_UNSPECIFIED is not a valid task: it is treated exactly
   like a handler failure (nonce claim released, InternalError
@@ -73,7 +75,10 @@ A2A v1.0 semantics honoured here:
   the block (peer id, messageId, taskId, contextId): only
   [A-Za-z0-9._~-], at most 128 characters. A violating id raises
   BindingError and no mail is composed — an unchecked id could
-  otherwise smuggle a newline into a mail header.
+  otherwise smuggle a newline into a mail header. The receiver
+  enforces the same 128-character cap on the ids a received block
+  carries (messageId, contextId, taskId, a GetTask id, a TaskResult's
+  task id and context id): a longer id fails payload validation.
 - Operations A2A defines but this profile does not support
   (CancelTask, ListTasks, SubscribeToTask, ...) are answered with
   UnsupportedOperationError (-32004) once the mail is fully verified;
@@ -218,7 +223,7 @@ def _canonical(block: dict) -> bytes:
 def _request_fingerprint(request: dict) -> str:
     """The idempotency fingerprint of a SendMessage request: SHA-256
     of the JCS canonical form of the message-defining content ONLY —
-    the message's messageId, contextId, taskId and parts. The
+    the message's messageId, contextId, taskId, role and parts. The
     request's `configuration` and `metadata` are deliberately NOT
     part of it: configuration steers how a request is processed or
     answered (historyLength, returnImmediately) and metadata merely
@@ -228,15 +233,31 @@ def _request_fingerprint(request: dict) -> str:
     is a reuse of the messageId and is refused (SPEC Section 8.1).
     (Hashing the whole request, as earlier iterations did, refused
     legitimate re-sends that merely restated a historyLength —
-    Bob's alpha.6 re-verification, item B.)"""
+    Bob's alpha.6 re-verification, item B. The role joined the
+    projection in 0.1.0-alpha.7: a re-send that flips only the role
+    is a different message, not a retry — Bob's 0.1.0-alpha.6
+    re-verification, item 4.)"""
     message = request.get("message") or {}
     projection = {
         "messageId": message.get("messageId", ""),
         "contextId": message.get("contextId", ""),
         "taskId": message.get("taskId", ""),
+        "role": message.get("role", ""),
         "parts": message.get("parts", []),
     }
     return hashlib.sha256(_canonical(projection)).hexdigest()
+
+
+def _normalized_parts(parts) -> list:
+    """A parts list in the codec's canonical output form: the parts
+    round-tripped through the a2a-sdk Message type, whose JSON
+    mapping omits default-valued fields (an empty `mediaType`, an
+    empty `filename`, ...). Two spellings of the same parts — one
+    carrying those defaults explicitly, one omitting them — normalize
+    to the same list."""
+    probe = {"messageId": "parts-normalization", "role": "ROLE_USER",
+             "parts": parts or []}
+    return codec.message_to_json(codec.message_from_json(probe)).get("parts", [])
 
 
 def _history_entry_matches(task_json: dict, request: dict) -> bool:
@@ -245,12 +266,22 @@ def _history_entry_matches(task_json: dict, request: dict) -> bool:
     history entry carrying the messageId also carries the same
     message content (parts) as the re-sent message. A messageId found
     with different content is a different message that reuses the id,
-    not this message's committed result."""
+    not this message's committed result. The parts are compared
+    AFTER normalization through the payload codec (0.1.0-alpha.7):
+    the stored history was written in the codec's output form, which
+    omits default-valued fields, while a re-sent message may spell
+    those same defaults out (`"mediaType": ""`, `"filename": ""`) —
+    compared raw, a faithful re-send was refused as a different
+    message (Bob's 0.1.0-alpha.6 re-verification, item 2)."""
     message = request.get("message") or {}
     message_id = message.get("messageId")
-    for entry in task_json.get("history") or []:
-        if isinstance(entry, dict) and entry.get("messageId") == message_id:
-            return entry.get("parts") == message.get("parts")
+    try:
+        wanted = _normalized_parts(message.get("parts"))
+        for entry in task_json.get("history") or []:
+            if isinstance(entry, dict) and entry.get("messageId") == message_id:
+                return _normalized_parts(entry.get("parts")) == wanted
+    except BindingError:
+        return False
     return False
 
 
@@ -281,10 +312,54 @@ def _merge_continuation(existing: dict, new: dict) -> dict:
     return merged
 
 
+MAX_HISTORY_LENGTH = 2**31 - 1  # historyLength is an int32 field in
+# the A2A types; a value outside the int32 range is not expressible
+# in the payload at all.
+
+
 def _is_valid_history_length(value) -> bool:
     """historyLength (GetTask, and SendMessage's configuration) must
-    be a non-negative integer; booleans are not integers here."""
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    be an integer in [0, 2^31 - 1]; booleans are not integers here.
+    The upper bound is the int32 range of the underlying A2A field:
+    above it, the two operations used to behave differently — the
+    SendMessage payload parser (protobuf int32) rejected the whole
+    request while GetTask, whose request is a plain JSON object,
+    accepted the value (Bob's 0.1.0-alpha.6 re-verification,
+    item 5). Both now answer -32602."""
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and 0 <= value <= MAX_HISTORY_LENGTH
+
+
+def _request_for_parse(request: dict) -> dict:
+    """The request dict handed to the payload parser. Identical to
+    the block's request, except that an INVALID
+    configuration.historyLength is removed from the copy: such a
+    value (non-integer, or outside the int32 range) cannot survive
+    the protobuf parser, which would reject the whole request as
+    malformed — but the profile answers an invalid historyLength
+    with -32602, exactly as GetTask does (SPEC Section 8.1), and
+    that answer is produced downstream from the RAW request, which
+    is left untouched here. Removing it from the parse copy lets the
+    rest of the request validate normally on the way there."""
+    config = request.get("configuration")
+    if isinstance(config, dict) and "historyLength" in config \
+            and not _is_valid_history_length(config["historyLength"]):
+        copied = copy.deepcopy(request)
+        del copied["configuration"]["historyLength"]
+        return copied
+    return request
+
+
+def _check_received_id(value, field: str):
+    """Receiver-side id length cap (SPEC Section 3.1): the same
+    128-character limit the compose side enforces, applied to the
+    ids a received block carries. A longer id fails payload
+    validation, like any other malformed payload. (The character
+    set is a sender-side rule; on the receiving side the ids are
+    opaque — only their length is capped.)"""
+    if isinstance(value, str) and len(value) > MAX_ID_LENGTH:
+        raise BindingError(
+            f"{field} exceeds the {MAX_ID_LENGTH}-character id limit")
 
 
 def _trim_history(task_json, history_length):
@@ -581,16 +656,22 @@ class MailAgent:
         if op == "SendMessage":
             if not isinstance(block.get("request"), dict):
                 raise BindingError("SendMessage block requires a request object")
-            req = codec.send_request_from_json(block["request"])
+            req = codec.send_request_from_json(_request_for_parse(block["request"]))
+            _check_received_id(req.message.message_id, "messageId")
+            _check_received_id(req.message.context_id, "contextId")
+            _check_received_id(req.message.task_id, "taskId")
         elif op == "GetTask":
             request = block.get("request")
             if not isinstance(request, dict) or not isinstance(request.get("id"), str) \
                     or not request["id"]:
                 raise BindingError("GetTask block requires request.id")
+            _check_received_id(request["id"], "taskId")
         elif op == "TaskResult":
             if not isinstance(block.get("task"), dict):
                 raise BindingError("TaskResult block requires a task object")
             task_obj = codec.task_from_json(block["task"])
+            _check_received_id(task_obj.id, "taskId")
+            _check_received_id(task_obj.context_id, "contextId")
             # Mirror of the handler-result rule (Section 8.1): a task
             # with no real state — status.state missing, which the
             # protobuf parser defaults to TASK_STATE_UNSPECIFIED, or
@@ -682,9 +763,9 @@ class MailAgent:
         msg = req.message
 
         # configuration.historyLength follows exactly the GetTask
-        # rules (SPEC Sections 8.1, 8.2): when present it must be a
-        # non-negative integer, and it trims the history of the task
-        # this call replies with — the stored task is never mutated.
+        # rules (SPEC Sections 8.1, 8.2): when present it must be an
+        # integer in the int32 range, and it trims the history of the
+        # task this call replies with — the stored task is never mutated.
         raw_config = block["request"].get("configuration")
         history_length = raw_config.get("historyLength") \
             if isinstance(raw_config, dict) else None

@@ -1,6 +1,6 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.6 #op:TaskResult
+Subject: #a2a:v0.1.0-alpha.7 #op:TaskResult
  #task:2fdd0511-7a19-4967-8e9d-4d52e3afd1c0
  #ctx:11111111-2222-4333-8444-555555555555
 Message-ID: <vector-02@a2a-mail.invalid>
@@ -13,9 +13,9 @@ _STATE_COMPLETED.
 
 ---A2A-JSON---
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mai=
-l-binding",
-  "version": "0.1.0-alpha.6",
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-alpha.7",
   "op": "TaskResult",
   "from": "bob",
   "to": "alice",
@@ -53,7 +53,7 @@ l-binding",
       }
     ]
   },
-  "sig": "P9O+FbwOgJMBI6kgYMrIK4zjJIWZ+HAJmSySzAXrgbUQrtmH1ypLovtyDk2NUAFBDg8=
-b2a0L1z58TkrxwqCmBQ=3D=3D"
+  "sig": "DaehBNtAOzFwSAhpu86mKkNqgJ6rZBnJjYR2QAwo7Q5OLB9Jv3vTZLQhFx5tbiJ8WYI=
+pWYvjMuYJdD2doarHDw=3D=3D"
 }
 ---END A2A---

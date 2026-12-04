@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.6 #op:Sealed #task:-
+Subject: #a2a:v0.1.0-alpha.7 #op:Sealed #task:-
  #ctx:77777777-8888-4999-8aaa-bbbbbbbbbbbb
 Message-ID: <vector-07@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
@@ -13,19 +13,19 @@ hown here]
 
 ---A2A-JSON---
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mai=
-l-binding",
-  "version": "0.1.0-alpha.6",
-  "sealed": "5d98UcATA9AErLV2isyr8luYlX7S4gHpOveDelVf7QGNRbYmDB9sdFKfJEI6uG67=
-KTndkuU8VBGlvzxO4LkMWNMEYPHkD2/C3Xmy4O4K6U+71+o6WTnUTIUThmzRqOqVcRr179HcdP4Wz=
-9v5jgEG0b03Gse2OGnc5pRRKVBZFaKiHzI0FsslLpTAZfkfR+AjRLrjAiAeq1JKkuGOzRih5G4XWQ=
-dlxdPNEwbL8wvq5Yiz5ycdmndIItwSwxbDm++EaXnPS6kMOdv7e2gd3OY8GAWsmZ4XilOWv5wcQ/i=
-3qPm0JDqmDxeCmlz2/Pph+U9clvFJnAQSGvR8FOOEMnLC2ztn7no4zdHp3TcoDaCF56iIioiIeAht=
-yZkRyGmBanqcuLYxah60B4IFUljUlqobWRFFL64nMfJn5eYCI/pfoiyOSMK446+w9uOLgQWUiBuzY=
-tRDT2m8MytzsBa/pHVNTZwLt3OfYfJQyZ9EA3Kq32BOTf4JaaDl2AGMxTegD5jwezOT8IEdFvZfIK=
-0n8kBA4sxpQ5Lg02hJkvfLFwq05RPaQMFLIA7kgzszp18DXUpaU8/+uuGXnJPG4NU/2Q5Qjd7sl4r=
-Ry7mGGNoHBMqmeIzhj49Hl91XckSTA+ynC9ONtHihJr/OMDR6KGYObLsjA/MhdkUCPc7sLSGV8IBa=
-6Cr1m/90uLL5vo/Xh5AQpa5FUhJyo7fLPyySMvAlttfRYq2CArGZw9XLfSGoF4WptVPrIy9ZSKBFQ=
-o/sdtaWJWqFPd/+nbdFeOdFZIi5eV7098Yn"
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-alpha.7",
+  "sealed": "CC4k/n+3M8noCwuPInnYilFzMWipNOlk1qGxXW7EAWnnThqDp7Pid3G3xyOBaxE5=
+WkkMCwoaEjJYQsS3ZuNinZL1uDmLLfnuxf2cEKmxewiioHNnjnu/64IDkDpZHqPDqQdhYJAMaPG9m=
+eIJj2eX9stNPItnGhowZx+qbFrKCYjDemno8qBhg6El9h3vvYi6Aja1G2PEDX1xhovnf7pRvWsfb3=
+d9eXlTcqTi71oVKfiQF9l2mFMHG3mX5wX0XA3OYIuKjnyKDqq/lKqhVdOchniQ0SajLJgj1IV/+JI=
+bW3CeR7BXRQFMuHhxP5d07hj2j/Ti71C+WbewVX0iSkVo4mX2k+EjQP/uoC48+5uD1Iho2y6I2nq7=
+FpyIkewATQlLQK0jRc0sbD1ljeKZiB41jo3eiDar4rK/4AOcfQCntT6ZHODj97QRsIs7kxyrW4sOD=
+G5F2fW8H6KP1uF5YqSmv73ghbHLETVvA2MuPb7yPMI3XxmkETdmBprir9h4zuZf55iPrqlI1b41wN=
+XY3p+cILOsEmSOEFEkRw8XHSgL+UP1XTU7A/LmEXkXQty1hgTtXQ3Rt4KcEGcKvla4X1nw60YZDC8=
+rVcTwvL+0fzy/GTBq5+P0Oop2Nti61oDtltoG+JUK7ANhbhFwih8F4PGsk6/ylHYbWgCHkpoJGovA=
+tRmFJZlvz4Q0LiGIF655beojVjzYDta1IH/q8Uz+GQfo0AItwoq5EkZds7D8u0ShtodmzpeQt9LIl=
+oKGc0oq3oT5Iq7aTbd4GNOF"
 }
 ---END A2A---

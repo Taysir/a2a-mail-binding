@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.6. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.7. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -1555,6 +1555,216 @@ def t_task_result_unspecified_state_rejected():
     assert a.ledger.get_task(task_id, peer="bob") is not None
 
 
+def t_binding_identifier_legacy_tag_form():
+    # 0.1.0-alpha.7 (1): the profile identifier is minted under the
+    # owner's GitHub noreply address in its LEGACY form. The
+    # ID-prefixed form used in alpha.1 ("10847279+Taysir@...") is the
+    # same assigned address, but its "+" falls outside RFC 4151's
+    # emailAddress grammar; the legacy form is equally the assigned
+    # address and fits the grammar, so no deviation note is needed.
+    assert BINDING_URI == \
+        "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"
+    assert "+" not in BINDING_URI
+
+
+def t_crash_recovery_matches_default_valued_parts():
+    # 0.1.0-alpha.7 (2): the crash-recovery cross-check compares parts
+    # AFTER normalization through the payload codec. The stored
+    # history is written in the codec's output form, which omits
+    # default-valued fields; a faithful re-send that spells those
+    # defaults out ("mediaType": "", "filename": "") is the SAME
+    # message and is answered from the committed task — earlier it
+    # was refused -32602 as if it were a different message.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-def", "contextId": "ctx-d2",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-def", "role": "ROLE_USER",
+                              "parts": [{"text": "the ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-def", "role": "ROLE_USER",
+                       "contextId": "ctx-d2",
+                       "parts": [{"text": "the ask", "mediaType": "",
+                                  "filename": ""}]}}
+    block = signed_block(a, "SendMessage", nonce="n-d2-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-d2"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0], reply
+    assert envelope.parse_body(reply[1])["task"]["id"] == "committed-def"
+    assert calls["n"] == 0, "handler ran on a crash-recovery match"
+    assert b.ledger.get_message("alice", "m-def") is not None, \
+        "the index was not rebuilt from the verified match"
+    # the same defaults with DIFFERENT text are still a reuse of the
+    # id: refused -32602 on the history path, no index entry written
+    committed2 = {"id": "committed-def2", "contextId": "ctx-d2",
+                  "status": {"state": "TASK_STATE_COMPLETED",
+                             "timestamp": datetime.now(timezone.utc).isoformat()},
+                  "history": [{"messageId": "m-def2", "role": "ROLE_USER",
+                               "parts": [{"text": "original"}]}]}
+    b.ledger.put_task(committed2, peer="alice")
+    req2 = {"message": {"messageId": "m-def2", "role": "ROLE_USER",
+                        "contextId": "ctx-d2",
+                        "parts": [{"text": "tampered", "mediaType": "",
+                                   "filename": ""}]}}
+    block2 = signed_block(a, "SendMessage", nonce="n-d2-2", request=req2)
+    reply2 = b.receive(envelope.build_subject("SendMessage", "", "ctx-d2"),
+                       envelope.build_body("x", block2))
+    assert reply2 and "#op:Error" in reply2[0]
+    assert a.receive(*reply2) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 0
+    assert b.ledger.get_message("alice", "m-def2") is None
+
+
+def t_ledger_nested_stampless_not_migrated():
+    # 0.1.0-alpha.7 (3): a ledger written by the first nested
+    # iteration (alpha.6) has the nested layout and task_times but NO
+    # format stamp. Loading it must not run the shape-based
+    # migration: for peer "a:b" with a message index entry under the
+    # id "at", the nested map itself matched the legacy-entry shape
+    # ("at" is a key of it) and the migration corrupted the index.
+    # A task_times map marks the file as already nested; only the
+    # stamp is written.
+    import json as _json
+    from a2a_mail import Ledger
+    from a2a_mail.ledger import FORMAT_VERSION
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    now = datetime.now(timezone.utc).isoformat()
+    task = {"id": "t-1", "status": {"state": "TASK_STATE_COMPLETED",
+                                    "timestamp": now}}
+    alpha6 = {
+        "tasks": {"a:b": {"t-1": task}},
+        "task_times": {"a:b": {"t-1": now}},
+        "processed": {"a:b": {"n-1": {"note": "SendMessage", "at": now}}},
+        "messages": {"a:b": {"at": {"task_id": "t-1", "context_id": "ctx-3",
+                                    "request_hash": "h", "at": now}}},
+        "outgoing": {"a:b": {"m-9": {"task_id": "t-1", "context_id": "ctx-3",
+                                     "at": now}}},
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(alpha6, f)
+    led = Ledger(path)
+    entry = led.get_message("a:b", "at")
+    assert entry is not None and entry["task_id"] == "t-1", entry
+    assert led.get_task("t-1", peer="a:b") is not None
+    assert led.get_outgoing("a:b", "m-9") is not None
+    assert led.seen("a:b", "n-1")
+    with open(path, encoding="utf-8") as f:
+        raw = _json.load(f)
+    assert raw.get("format") == FORMAT_VERSION, "stamp was not written"
+    assert set(raw["messages"].keys()) == {"a:b"}, raw["messages"]
+    assert set(raw["tasks"].keys()) == {"a:b"}, raw["tasks"]
+
+
+def t_resend_with_different_role_rejected():
+    # 0.1.0-alpha.7 (4): the idempotency fingerprint covers the
+    # message's role too. A re-send of the same messageId with only
+    # the role flipped (ROLE_USER -> ROLE_AGENT) is a DIFFERENT
+    # message: answered -32602, the handler does not run again, and
+    # the stored task is not handed out for it.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "role test")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    assert calls["n"] == 1
+    orig = envelope.parse_body(body)["request"]["message"]
+    req = {"message": {"messageId": orig["messageId"], "role": "ROLE_AGENT",
+                       "contextId": orig["contextId"],
+                       "parts": [{"text": "role test"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-role-2", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", orig["contextId"]),
+                      envelope.build_body("x", block))
+    assert reply and "#op:Error" in reply[0]
+    assert a.receive(*reply) is None
+    assert a.last_error["code"] == -32602
+    assert calls["n"] == 1
+
+
+def t_receive_id_length_and_history_length_range():
+    # 0.1.0-alpha.7 (5): the receiver applies the same limits as the
+    # sender. (i) An id longer than 128 characters in a received
+    # block fails payload validation (BindingError, no reply) — for
+    # SendMessage, GetTask and TaskResult alike; exactly 128 is
+    # within the cap. (ii) A historyLength above the int32 range is
+    # answered -32602 by BOTH SendMessage and GetTask: SendMessage
+    # used to drop the whole request inside the payload parser
+    # (protobuf int32) while GetTask accepted the value.
+    a, b = fresh_pair()
+    long_id = "x" * 129
+    req = {"message": {"messageId": long_id, "role": "ROLE_USER",
+                       "contextId": "ctx-long",
+                       "parts": [{"text": "hi"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-long-1", request=req)
+    try:
+        b.receive(envelope.build_subject("SendMessage", "", "ctx-long"),
+                  envelope.build_body("x", block))
+        raise AssertionError("overlong messageId accepted")
+    except BindingError as e:
+        assert "128" in str(e)
+    block = signed_block(a, "GetTask", nonce="n-long-2", request={"id": long_id})
+    try:
+        b.receive(envelope.build_subject("GetTask", long_id),
+                  envelope.build_body("x", block))
+        raise AssertionError("overlong GetTask id accepted")
+    except BindingError as e:
+        assert "128" in str(e)
+    task = {"id": long_id, "contextId": "ctx-long",
+            "status": {"state": "TASK_STATE_COMPLETED"}, "history": []}
+    block = signed_block(b, "TaskResult", to="alice", nonce="n-long-3", task=task)
+    try:
+        a.receive(envelope.build_subject("TaskResult", long_id, "ctx-long"),
+                  envelope.build_body("x", block))
+        raise AssertionError("overlong TaskResult id accepted")
+    except BindingError as e:
+        assert "128" in str(e)
+    # exactly 128 characters is within the cap and executes
+    ok_id = "y" * 128
+    req = {"message": {"messageId": ok_id, "role": "ROLE_USER",
+                       "contextId": "ctx-long",
+                       "parts": [{"text": "hi"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-long-4", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-long"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0]
+    task_id = envelope.parse_body(reply[1])["task"]["id"]
+    # historyLength above the int32 range: -32602 from GetTask...
+    block = signed_block(a, "GetTask", nonce="n-long-5",
+                         request={"id": task_id, "historyLength": 2**31})
+    r = b.receive(envelope.build_subject("GetTask", task_id),
+                  envelope.build_body("x", block))
+    assert r and "#op:Error" in r[0]
+    assert a.receive(*r) is None
+    assert a.last_error["code"] == -32602
+    # ...and the same -32602 from SendMessage (not a dropped mail)
+    req = {"message": {"messageId": "m-huge-hist", "role": "ROLE_USER",
+                       "contextId": "ctx-long", "parts": [{"text": "hi"}]},
+           "configuration": {"historyLength": 2**31}}
+    block = signed_block(a, "SendMessage", nonce="n-long-6", request=req)
+    r = b.receive(envelope.build_subject("SendMessage", "", "ctx-long"),
+                  envelope.build_body("x", block))
+    assert r and "#op:Error" in r[0]
+    assert a.receive(*r) is None
+    assert a.last_error["code"] == -32602
+    # the int32 maximum itself is in range
+    block = signed_block(a, "GetTask", nonce="n-long-7",
+                         request={"id": task_id, "historyLength": 2**31 - 1})
+    r = b.receive(envelope.build_subject("GetTask", task_id),
+                  envelope.build_body("x", block))
+    assert r and "#op:TaskResult" in r[0]
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -1614,5 +1824,10 @@ if __name__ == "__main__":
     check("INPUT_REQUIRED task survives retention and resumes", t_input_required_task_survives_retention_and_resumes)
     check("ledger format stamp migrates exactly once", t_ledger_format_stamp_migrates_once)
     check("TaskResult with UNSPECIFIED/missing state rejected", t_task_result_unspecified_state_rejected)
+    check("binding identifier is the legacy tag URI form", t_binding_identifier_legacy_tag_form)
+    check("crash recovery matches default-valued parts after normalization", t_crash_recovery_matches_default_valued_parts)
+    check("stampless nested ledger is not migrated", t_ledger_nested_stampless_not_migrated)
+    check("re-send with different role -> -32602", t_resend_with_different_role_rejected)
+    check("receive-side id cap and historyLength int32 range", t_receive_id_length_and_history_length_range)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

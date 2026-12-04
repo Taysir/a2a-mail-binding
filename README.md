@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.6 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.7 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.6 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.7 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -36,8 +36,8 @@ The block (the signature covers the JCS (RFC 8785) canonical JSON of
 the whole block without `sig`):
 ```json
 {
-  "binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.6",
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
+  "version": "0.1.0-alpha.7",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -51,18 +51,22 @@ the whole block without `sig`):
 ```
 `binding` is a tag URI (RFC 4151) identifier that does not include
 the version
-(`tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding`;
+(`tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding`;
 a name, not a resolvable locator. The authority is an email address:
-the project owner's GitHub noreply address in its ID-prefixed form —
-the numeric prefix is the owner's GitHub user ID, which does not
-change even if the username changes, and no real mail address is
-exposed. The authority names the owner, not the operating agent.
-2026-12-04 is a date on which the owner certainly held that account.
-A tag URI needs no IANA registration, which avoids the problem that
-the URN namespace of the previously used `urn:a2a-mail:binding` was
-unregistered, and the problem of a domain-subdomain authority, which
-can pass to someone else if released); the version is carried by the
-`version` field (the receiver verifies both).
+the project owner's GitHub noreply address in its legacy form — the
+plain username address — and no real mail address is exposed. The
+authority names the owner, not the operating agent. The ID-prefixed
+form (`10847279+Taysir@...`) is also an address GitHub assigns, but
+its "+" falls outside the `emailAddress` grammar of RFC 4151, so the
+legacy form, which fits the grammar, was chosen. The legacy form
+presupposes the username stays the same, but the date anchors it, so
+an identifier once issued does not break even if the username later
+changes hands. A tag URI needs no IANA registration, which avoids
+the problem that the URN namespace of the previously used
+`urn:a2a-mail:binding` was unregistered, and the problem of a
+domain-subdomain authority, which can pass to someone else if
+released); the version is carried by the `version` field (the
+receiver verifies both).
 The sending compose restricts the IDs it places in the subject and
 the block (messageId / taskId / contextId / peer IDs) to
 `[A-Za-z0-9._~-]` and at most 128 characters, and rejects an ID
@@ -78,7 +82,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:10847279+Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.6", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.7", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -168,8 +172,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 58 items pass (2026-12-04, after the
-  0.1.0-alpha.6 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 63 items pass (2026-12-04, after the
+  0.1.0-alpha.7 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -216,8 +220,14 @@ also answered sealed.
   on crash recovery (a mismatch gets -32602 and nothing is written to
   the index), keeping and resuming a task left in INPUT_REQUIRED for
   33 days, migration running exactly once by the ledger's format
-  stamp, and rejection on the receiving side of a TaskResult whose
-  Task has an unset state
+  stamp, rejection on the receiving side of a TaskResult whose Task
+  has an unset state, the identifier being a legacy-form tag URI,
+  crash-recovery cross-checking of a re-send that spells out
+  default-valued fields (the parts are compared after codec
+  normalization), not migrating a nested ledger that has no format
+  stamp, -32602 for a re-send differing only in role, and unifying
+  the receiver-side 128-character ID cap and the int32 range for
+  historyLength (both operations get -32602)
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
@@ -238,6 +248,40 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.7 (2026-12-04, resolving Bob's remaining items 1–5 from the previous version's re-verification)
+
+- (1) The `binding` identifier was changed to the legacy form without
+  the ID, `tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding`.
+  The ID-prefixed form's "+" falls outside the `emailAddress`
+  grammar of RFC 4151. The legacy form is also a real address GitHub
+  assigns and fits the grammar. Rather than noting the "+" deviation
+  in the SPEC, the identifier itself was changed, so no deviation
+  note is needed. In exchange for presupposing the username stays the
+  same, the date anchors the identifier, so one once issued does not
+  break. A breaking change
+- (2) The crash-recovery history cross-check (comparing the parts)
+  now passes both sides through codec normalization first. Saved
+  history is written in the codec's output form (which omits
+  default-valued fields such as `mediaType: ""` and `filename: ""`),
+  so a correct re-send that spells those fields out was being treated
+  as a different message and given -32602
+- (3) The ledger migration decision was fixed. When a nested ledger
+  of the previous version without a format stamp was first loaded,
+  the shape-based migration decision was breaking the index for the
+  combination of a peer containing ":" and a messageId "at". A ledger
+  carrying task_times is treated as already nested; migration is
+  skipped and only the stamp is written
+- (4) The message's role was included in the idempotency fingerprint.
+  A re-send differing only in role is a different message and gets
+  -32602. SPEC §8.1 was brought along
+- (5) The receiver-side caps were aligned with the sender side. The
+  IDs in a received block (messageId / contextId / taskId / the
+  GetTask id / the TaskResult task id and contextId) also carry the
+  128-character cap, and exceeding IDs are dropped in payload
+  validation. A historyLength outside the int32 range now gets
+  -32602 for both SendMessage and GetTask (previously only
+  SendMessage dropped the whole thing in payload parsing)
 
 ## Changes in 0.1.0-alpha.6 (2026-12-04, resolving Bob's remaining items A–I from the previous version's re-verification)
 
@@ -493,7 +537,7 @@ References can be specified, and a handler can return a complete Task
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.6, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.7, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →
