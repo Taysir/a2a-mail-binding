@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.8 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.9 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.8 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.9 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -37,7 +37,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -82,7 +82,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.8", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.9", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -123,10 +123,13 @@ also answered sealed.
   message, and on a mismatch nothing is written to the index and the
   message is rejected with -32602). The index also records a
   fingerprint (hash) of only the content that defines the message
-  (messageId / contextId / taskId / parts); if a different message
-  arrives with the same messageId, it is rejected with -32602 rather
-  than answered idempotently (a difference in configuration or
-  metadata alone is treated as a re-send of the same message). It also keeps a record of the (destination peer,
+  (messageId / taskId / role / parts, with role and parts in their
+  codec-normalized form); if a different message arrives with the
+  same messageId, it is rejected with -32602 rather than answered
+  idempotently (a difference in contextId, configuration, or metadata
+  is treated as a re-send of the same message; the uniqueness of a
+  messageId is the sender's obligation, and the receiver does not
+  police it beyond comparing the content). It also keeps a record of the (destination peer,
   messageId) of each SendMessage sent, used to decide whether a
   TaskResult is accepted. The retention is 32 days (long enough to
   cover the 31-day freshness window) and records are pruned on save;
@@ -172,8 +175,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 65 items pass (2026-12-04, after the
-  0.1.0-alpha.8 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 69 items pass (2026-12-04, after the
+  0.1.0-alpha.9 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -230,9 +233,13 @@ also answered sealed.
   historyLength (both operations get -32602), an idempotent reply
   with an index for a re-send that spells out default-valued fields
   (the fingerprint's parts are also computed after codec
-  normalization), and -32602 for a re-send differing only in role
-  when the index is lost (the recovery cross-check also compares the
-  role)
+  normalization), -32602 for a re-send differing only in role when
+  the index is lost (the recovery cross-check also compares the
+  role), the same treatment on both paths of a re-send whose role is
+  written numerically (the fingerprint's role is also normalized),
+  and a re-send of the same content differing only in contextId
+  returning the saved result on both paths (contextId is excluded
+  from the fingerprint)
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
@@ -253,6 +260,34 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.9 (2026-12-04, resolving Bob's remaining 2 items from the previous version's re-verification)
+
+- (1) The fingerprint for idempotency decisions is now also computed
+  with the role aligned to the codec's canonical form (the
+  enumeration name). The recovery path's cross-check normalized, but
+  the fingerprint still used the raw value, so a re-send whose role
+  was written numerically (1 = ROLE_USER, 2 = ROLE_AGENT) got -32602
+  when there was an index and was accepted when there was not — the
+  paths disagreed. On both paths, a difference of spelling is now
+  treated as the same message
+- (2) contextId was removed from the fingerprint, so a message's
+  identity is decided only by messageId / taskId / role (normalized)
+  / parts (normalized). This is a design decision more than a bug
+  fix: the uniqueness of a messageId is the sender's obligation under
+  A2A, and treating it carelessly is a protocol violation by the
+  sender, so the receiver does not complicate its cross-checking to
+  build a breakwater against that misuse. A reuse with the same
+  content (even with a different contextId) returns the original
+  result, and a reuse with different content still gets -32602, as
+  before. Written into SPEC §8.1. The recovery re-send contract was
+  also relaxed: the contextId no longer has to be aligned with the
+  original value (the checking of the subject tags and the block's
+  contextId remains separately, as a consistency check within a
+  single mail). Migration note: fingerprints of versions before
+  0.1.0-alpha.9 were computed including the contextId, so re-sending
+  an old message just after the version upgrade can get -32602 on
+  the first attempt (there is no special-casing in the code)
 
 ## Changes in 0.1.0-alpha.8 (2026-12-04, resolving Bob's remaining 2 items from the previous version's re-verification)
 
@@ -559,7 +594,7 @@ References can be specified, and a handler can return a complete Task
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.8, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.9, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

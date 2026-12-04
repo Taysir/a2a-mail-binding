@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.8 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.9 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.8",
+    "version": "0.1.0-alpha.9",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.8",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.9",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -60,13 +60,17 @@ A2A v1.0 semantics honoured here:
   InvalidParamsError (-32602) by both operations alike.
 - Idempotency is on (sender, messageId) AND the message itself: the
   receiver records a fingerprint of the message-defining content —
-  the message's messageId, contextId, taskId, role and parts, and
-  nothing else. The request's configuration and metadata are NOT
-  part of the fingerprint (they steer or annotate a request; they do
-  not change what the message asks), so a re-send that only changes
-  them is still the same request. A re-send of the same messageId
-  carrying a DIFFERENT message is answered InvalidParamsError
-  (-32602), never the stored task.
+  the message's messageId, taskId, role and parts (the role and the
+  parts in the codec's canonical form), and nothing else. The
+  message's contextId and the request's configuration and metadata
+  are NOT part of the fingerprint (the contextId groups the message
+  into a conversation and may have been assigned by the receiver;
+  configuration and metadata steer or annotate a request; none of
+  them changes what the message asks), so a re-send that only
+  changes them is still the same request. Keeping a messageId
+  unique is the sender's obligation under A2A; a re-send of the
+  same messageId carrying a DIFFERENT message is answered
+  InvalidParamsError (-32602), never the stored task.
 - A handler result whose status.state is missing or
   TASK_STATE_UNSPECIFIED is not a valid task: it is treated exactly
   like a handler failure (nonce claim released, InternalError
@@ -223,35 +227,50 @@ def _canonical(block: dict) -> bytes:
 def _request_fingerprint(request: dict) -> str:
     """The idempotency fingerprint of a SendMessage request: SHA-256
     of the JCS canonical form of the message-defining content ONLY —
-    the message's messageId, contextId, taskId, role and parts. The
-    request's `configuration` and `metadata` are deliberately NOT
-    part of it: configuration steers how a request is processed or
-    answered (historyLength, returnImmediately) and metadata merely
-    annotates it; neither changes WHAT the message asks. A re-send
-    that only adds or changes those is the same request and is
-    answered idempotently; a re-send whose message content differs
-    is a reuse of the messageId and is refused (SPEC Section 8.1).
-    (Hashing the whole request, as earlier iterations did, refused
-    legitimate re-sends that merely restated a historyLength —
-    Bob's alpha.6 re-verification, item B. The role joined the
-    projection in 0.1.0-alpha.7: a re-send that flips only the role
-    is a different message, not a retry — Bob's 0.1.0-alpha.6
-    re-verification, item 4.) The parts enter the projection AFTER
-    the same codec normalization the crash-recovery cross-check
-    applies (`_normalized_parts`, 0.1.0-alpha.8): a re-send that
-    spells default-valued fields out (`"mediaType": ""`,
-    `"filename": ""`) is the same message as the original send that
-    omitted them. Hashing the raw parts made the two receiver paths
-    disagree — with the message index present, such a re-send was
-    refused -32602, while the index-less recovery path, which
-    normalizes, accepted it (Bob's 0.1.0-alpha.7
-    re-verification, item 1)."""
+    the message's messageId, taskId, role and parts. The role and
+    the parts enter the projection in the codec's canonical form:
+    the role as its enum name (`_normalized_role`), so the numeric
+    spelling the payload parser also accepts (1 for ROLE_USER, 2
+    for ROLE_AGENT) fingerprints exactly like the name; and the
+    parts after `_normalized_parts`, so a re-send that spells
+    default-valued fields out (`"mediaType": ""`, `"filename": ""`)
+    is the same message as the original send that omitted them.
+    Normalizing both is what makes the index path decide "same
+    message" exactly as the crash-recovery cross-check of
+    `_history_entry_matches` does: before the parts normalization
+    (0.1.0-alpha.8) and the role normalization (0.1.0-alpha.9), the
+    two receiver paths disagreed on such re-sends (Bob's
+    0.1.0-alpha.7 re-verification item 1, and 0.1.0-alpha.8
+    re-verification item 1).
+
+    The message's `contextId` is NOT part of the projection, and
+    neither are the request's `configuration` and `metadata`:
+    configuration steers how a request is processed or answered
+    (historyLength, returnImmediately), metadata merely annotates
+    it, and the contextId groups the message into a conversation —
+    none of them changes WHAT the message asks. A contextId may
+    also have been assigned by the receiver when the sender omitted
+    one, so the recorded message and a re-send can legitimately
+    differ there. A re-send that only adds or changes any of those
+    is the same request and is answered idempotently; a re-send
+    whose message content differs is a reuse of the messageId and
+    is refused (SPEC Section 8.1). (Hashing the whole request, as
+    earlier iterations did, refused legitimate re-sends that merely
+    restated a historyLength — Bob's alpha.6 re-verification,
+    item B. The role joined the projection in 0.1.0-alpha.7: a
+    re-send that flips only the role is a different message, not a
+    retry — Bob's 0.1.0-alpha.6 re-verification, item 4. The
+    contextId left the projection in 0.1.0-alpha.9: keeping it
+    there made the index path stricter than the recovery path,
+    which has never compared it, and policing it defends only
+    against a sender reusing its own messageIds — which A2A makes
+    the sender's obligation, not the receiver's; Bob's
+    0.1.0-alpha.8 re-verification, item 2.)"""
     message = request.get("message") or {}
     projection = {
         "messageId": message.get("messageId", ""),
-        "contextId": message.get("contextId", ""),
         "taskId": message.get("taskId", ""),
-        "role": message.get("role", ""),
+        "role": _normalized_role(message),
         "parts": _normalized_parts(message.get("parts")),
     }
     return hashlib.sha256(_canonical(projection)).hexdigest()
@@ -488,14 +507,15 @@ class MailAgent:
         receiver's (sender, messageId) idempotency then answers with
         the stored task instead of executing the message again, which
         is the sender-side half of crash/loss recovery (SPEC 8.1).
-        A re-send must reproduce the same message — pin the same
-        context_id as well: the receiver fingerprints the
-        message-defining content (messageId, contextId, taskId,
-        parts), and the same messageId carrying a different message
-        is refused with InvalidParamsError (-32602), not answered
-        with the stored task (SPEC 8.1). Configuration and metadata
-        are not part of the fingerprint, so they may differ on a
-        re-send.
+        A re-send must reproduce the same message content: the
+        receiver fingerprints the message-defining content
+        (messageId, taskId, role, parts), and the same messageId
+        carrying different content is refused with
+        InvalidParamsError (-32602), not answered with the stored
+        task (SPEC 8.1). The context_id need NOT be pinned to the
+        original value: the contextId is not part of the
+        fingerprint (0.1.0-alpha.9), and neither are configuration
+        and metadata, so all three may differ on a re-send.
 
         Every id placed in the subject or the block (peer, message,
         task, context) is validated first (Section 3.1 of the module
@@ -812,8 +832,8 @@ class MailAgent:
         # is refused with InvalidParamsError instead of being answered
         # with a task it never asked for (SPEC Section 8.1). The
         # fingerprint covers the message-defining content only, so a
-        # re-send differing merely in configuration or metadata still
-        # counts as the same message.
+        # re-send differing merely in contextId, configuration or
+        # metadata still counts as the same message.
         request_hash = _request_fingerprint(block["request"])
         seen = self.ledger.get_message(sender, msg.message_id)
         if seen is not None and seen.get("request_hash") is not None \

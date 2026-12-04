@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.8. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.9. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -956,10 +956,12 @@ def t_compose_message_id_recovery():
     assert r1 and "#op:TaskResult" in r1[0]
     task_id = envelope.parse_body(r1[1])["task"]["id"]
     # ... the reply is lost in transit; alice re-sends the same message.
-    # A re-send must reproduce the same message — same messageId AND
-    # the same contextId: since alpha.6 (5) the receiver fingerprints
-    # the message, and the same messageId carrying a different message
-    # is refused with -32602 instead of answered with the stored task.
+    # A re-send must reproduce the same message content: since
+    # alpha.6 (5) the receiver fingerprints the message, and the same
+    # messageId carrying different content is refused with -32602
+    # instead of answered with the stored task. (The contextId is
+    # pinned here too, but since 0.1.0-alpha.9 it is no longer part
+    # of the fingerprint and need not match.)
     s2, body2 = a.compose_send_message("bob", "recover me",
                                        context_id="ctx-recover", message_id="m-recover-1")
     assert s2 != s or body2 != body  # fresh nonce: a new mail, the same message
@@ -1364,8 +1366,9 @@ def t_compose_id_trailing_newline_rejected():
 
 def t_resend_differing_only_in_configuration_is_same_request():
     # 0.1.0-alpha.6 (B): the idempotency fingerprint covers the
-    # message-defining content only (messageId, contextId, taskId,
-    # parts). A re-send that merely restates configuration
+    # message-defining content only (messageId, taskId, role,
+    # parts — the contextId was part of it until 0.1.0-alpha.9
+    # removed it). A re-send that merely restates configuration
     # (historyLength) or adds metadata is the SAME request and is
     # answered with the stored task; the alpha.6 whole-request hash
     # refused such re-sends with -32602.
@@ -1840,6 +1843,142 @@ def t_crash_recovery_rejects_role_mismatch():
         "an index entry was written from the unverified match"
 
 
+def t_resend_with_numeric_role_is_same_request():
+    # 0.1.0-alpha.9 (1): the idempotency fingerprint covers the role
+    # in the codec's canonical spelling — the same normalization the
+    # crash-recovery cross-check applies. The payload parser accepts
+    # the role as the enum's numeric value (1 = ROLE_USER,
+    # 2 = ROLE_AGENT); before this fix the fingerprint hashed the
+    # raw value, so with the message index present a re-send that
+    # differed only in the role's spelling was refused -32602,
+    # while the index-less recovery path, which normalizes,
+    # accepted it (Bob's 0.1.0-alpha.8 re-verification, item 1).
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "fingerprint result"
+
+    a, b = fresh_pair(handler=handler)
+    req1 = {"message": {"messageId": "m-rn", "role": "ROLE_USER",
+                        "contextId": "ctx-rn", "parts": [{"text": "same text"}]}}
+    block1 = signed_block(a, "SendMessage", nonce="n-rn-1", request=req1)
+    r1 = b.receive(envelope.build_subject("SendMessage", "", "ctx-rn"),
+                   envelope.build_body("x", block1))
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    assert b.ledger.get_message("alice", "m-rn") is not None, \
+        "the first send left no index entry — the index path is not under test"
+    # re-send: same message, the role spelled as its numeric value
+    req2 = {"message": {"messageId": "m-rn", "role": 1,
+                        "contextId": "ctx-rn", "parts": [{"text": "same text"}]}}
+    block2 = signed_block(a, "SendMessage", nonce="n-rn-2", request=req2)
+    r2 = b.receive(envelope.build_subject("SendMessage", "", "ctx-rn"),
+                   envelope.build_body("x", block2))
+    assert r2 and "#op:TaskResult" in r2[0], r2
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 1, "role-spelling difference re-executed the handler"
+
+
+def t_crash_recovery_accepts_numeric_role_spelling():
+    # 0.1.0-alpha.9 (1), the recovery side of the same rule: with
+    # the message index lost, a re-send whose role is spelled as the
+    # enum's numeric value (1 = ROLE_USER) matches the committed
+    # history entry carrying the enum name, is answered with the
+    # stored task, and rebuilds the index — the two receiver paths
+    # treat the two spellings of a role identically.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-numrole", "contextId": "ctx-rn2",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-rn2", "role": "ROLE_USER",
+                              "parts": [{"text": "the ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-rn2", "role": 1,
+                       "contextId": "ctx-rn2",
+                       "parts": [{"text": "the ask"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-rn2-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-rn2"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0], reply
+    assert envelope.parse_body(reply[1])["task"]["id"] == "committed-numrole"
+    assert calls["n"] == 0, "handler ran on a committed message"
+    assert b.ledger.get_message("alice", "m-rn2") is not None, \
+        "the recovery did not rebuild the index"
+
+
+def t_resend_with_different_context_id_is_same_request():
+    # 0.1.0-alpha.9 (2): the contextId is NOT part of the
+    # idempotency fingerprint. A re-send of the same messageId with
+    # the same content under a DIFFERENT contextId is the same
+    # request and is answered with the stored task — exactly as the
+    # crash-recovery path, which has never compared the contextId,
+    # already answered it. (Reusing a messageId at all breaches the
+    # sender's A2A obligation to keep it unique; the receiver does
+    # not police the contextId on top of the content comparison —
+    # SPEC Section 8.1.)
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "context result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "same content",
+                                     context_id="ctx-first", message_id="m-ctx")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    s2, body2 = a.compose_send_message("bob", "same content",
+                                       context_id="ctx-second", message_id="m-ctx")
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0], r2
+    assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+    assert calls["n"] == 1, "contextId difference re-executed the handler"
+
+
+def t_crash_recovery_with_different_context_id():
+    # 0.1.0-alpha.9 (2), the recovery side: with the message index
+    # lost, a re-send whose contextId differs from the committed
+    # task's is still answered with the stored task when the message
+    # content (role and parts) matches — the same rule the index
+    # path applies, since the contextId is no part of a message's
+    # identity in either path.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "executed"
+
+    a, b = fresh_pair(handler=handler)
+    committed = {"id": "committed-ctx", "contextId": "ctx-committed",
+                 "status": {"state": "TASK_STATE_COMPLETED",
+                            "timestamp": datetime.now(timezone.utc).isoformat()},
+                 "history": [{"messageId": "m-ctxrec", "role": "ROLE_USER",
+                              "contextId": "ctx-committed",
+                              "parts": [{"text": "the ask"}]}]}
+    b.ledger.put_task(committed, peer="alice")
+    req = {"message": {"messageId": "m-ctxrec", "role": "ROLE_USER",
+                       "contextId": "ctx-other",
+                       "parts": [{"text": "the ask"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-ctxrec-1", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage", "", "ctx-other"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0], reply
+    assert envelope.parse_body(reply[1])["task"]["id"] == "committed-ctx"
+    assert calls["n"] == 0, "handler ran on a committed message"
+    assert b.ledger.get_message("alice", "m-ctxrec") is not None, \
+        "the recovery did not rebuild the index"
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -1906,5 +2045,9 @@ if __name__ == "__main__":
     check("receive-side id cap and historyLength int32 range", t_receive_id_length_and_history_length_range)
     check("re-send with default-valued parts is the same request", t_resend_with_default_valued_parts_is_same_request)
     check("crash recovery rejects a role mismatch", t_crash_recovery_rejects_role_mismatch)
+    check("re-send with numeric role spelling is the same request", t_resend_with_numeric_role_is_same_request)
+    check("crash recovery accepts a numeric role spelling", t_crash_recovery_accepts_numeric_role_spelling)
+    check("re-send with a different contextId is the same request", t_resend_with_different_context_id_is_same_request)
+    check("crash recovery with a different contextId answers the stored task", t_crash_recovery_with_different_context_id)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

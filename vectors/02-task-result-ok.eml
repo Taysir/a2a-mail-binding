@@ -1,36 +1,36 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.8 #op:TaskResult
- #task:2fdd0511-7a19-4967-8e9d-4d52e3afd1c0
+Subject: #a2a:v0.1.0-alpha.9 #op:TaskResult
+ #task:325419de-9af3-470a-afd3-0c09f79ba59c
  #ctx:11111111-2222-4333-8444-555555555555
 Message-ID: <vector-02@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A TaskResult from bob: task 2fdd0511-7a19-4967-8e9d-4d52e3afd1c0 state TASK=
+A2A TaskResult from bob: task 325419de-9af3-470a-afd3-0c09f79ba59c state TASK=
 _STATE_COMPLETED.
 
 ---A2A-JSON---
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "op": "TaskResult",
   "from": "bob",
   "to": "alice",
-  "nonce": "31fb90a6-5061-4d72-9989-a64460180985",
-  "sentAt": "2026-12-04T05:53:18.645978+00:00",
+  "nonce": "32b368f5-329f-4a34-9d23-fc722b087ae4",
+  "sentAt": "2026-12-04T09:42:41.100627+00:00",
   "task": {
-    "id": "2fdd0511-7a19-4967-8e9d-4d52e3afd1c0",
+    "id": "325419de-9af3-470a-afd3-0c09f79ba59c",
     "contextId": "11111111-2222-4333-8444-555555555555",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-04T05:53:18.641746Z"
+      "timestamp": "2026-12-04T09:42:41.097835Z"
     },
     "artifacts": [
       {
-        "artifactId": "345c9a34-6ee0-4226-8656-af49308461e4",
+        "artifactId": "58f247b9-0dd1-490e-a830-b7d883d1b34d",
         "name": "result",
         "parts": [
           {
@@ -43,7 +43,7 @@ _STATE_COMPLETED.
       {
         "messageId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
         "contextId": "11111111-2222-4333-8444-555555555555",
-        "taskId": "2fdd0511-7a19-4967-8e9d-4d52e3afd1c0",
+        "taskId": "325419de-9af3-470a-afd3-0c09f79ba59c",
         "role": "ROLE_USER",
         "parts": [
           {
@@ -53,7 +53,7 @@ _STATE_COMPLETED.
       }
     ]
   },
-  "sig": "JtSMeIZTJPtBCtq+uFORYVAVi520/3LJ0t/jAcmPXxX9AG63C9JxGMu5HUVI/QnNW4y=
-r3Y1scdbkwFDXesK1AA=3D=3D"
+  "sig": "NeEkP1UmnKzMzUf6+D+yjmgwwAa/mKs62qArh+rImPdogdTuybZDonJtJGNAKwJCnUy=
+bvUXWQTz1/McAU4hcAA=3D=3D"
 }
 ---END A2A---
