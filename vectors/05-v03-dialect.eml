@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.11 #op:SendMessage #task:- #ctx:-
+Subject: #a2a:v0.1.0-alpha.12 #op:SendMessage #task:- #ctx:-
 Message-ID: <vector-05@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
@@ -12,12 +12,12 @@ A2A SendMessage from alice (v0.3 dialect).
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.11",
-  "op": "SendMessage",
+  "version": "0.1.0-alpha.12",
   "from": "alice",
+  "op": "SendMessage",
   "to": "bob",
   "nonce": "vector-05-nonce",
-  "sentAt": "2026-12-04T10:08:57.476102+00:00",
+  "sentAt": "2026-12-04T00:00:04+00:00",
   "request": {
     "message": {
       "messageId": "vector-05-msg",
@@ -30,7 +30,7 @@ A2A SendMessage from alice (v0.3 dialect).
       ]
     }
   },
-  "sig": "hU7vRqjOSDwoq8o4zIhSHM17G1bkb4pz8MjvJP5w7tNK9sdUOIsMwhBP39DzOPKxFHb=
-4D7SLCyj+ndmAC2EUDw=3D=3D"
+  "sig": "F17U0ZhaENjfsR7DXB4dDnaEUVksVEYQE/XFVYFzOQM8Oe4vIiNRpOXYsXym3WpVFVx=
+VjpUa/rkyIcEB1sa8AA=3D=3D"
 }
 ---END A2A---

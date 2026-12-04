@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.11 — Specification
+# a2a-mail binding 0.1.0-alpha.12 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.11` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.12` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,9 +33,15 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.11**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.12**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
-A2A binding. The profile identifier carried in messages is a tag URI
+A2A binding. This version is an **alpha** in the sense of
+Section 12: the specification is not yet frozen, and the wire
+format may still change. (Section 12 also states, in advance, the
+definition of the beta stage, which begins at 0.1.0-beta.0: the
+wire may then change only for matters recorded as decided, each
+such change advancing the beta number, with the formal freeze
+reserved for 1.0.0 or its release candidates.) The profile identifier carried in messages is a tag URI
 (RFC 4151) — a name, not a locator; it does not resolve (Section 4). The text of this
 specification is maintained together with the reference implementation
 in the project repository; that location is documentation, not part of
@@ -80,10 +86,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.11 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.11` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.12` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -111,10 +117,17 @@ The subject carries routing tags. A sender MUST produce exactly:
 
 Tags are separated by single spaces in sender output. A receiver extracts
 tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
-subject; if the `a2a` tag is not exactly `v0.1.0-alpha.11`, the mail is
-not an a2a-mail/0.1.0-alpha.11 message and MUST NOT be processed
-further. Missing
+subject; if the `a2a` tag does not carry a version *compatible* with
+the receiver's own under the rule of Section 12 (while either side
+is a pre-release — as this beta is — that means exactly
+`v0.1.0-alpha.12`), the mail is not an a2a-mail message of a
+compatible version and MUST NOT be processed further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
+
+**Sealed mail.** For a sealed mail (Section 10) the sender MUST emit
+`-` for both the `task` and the `ctx` tags: the ids stay inside the
+seal, and the subject carries no identifying values beyond the
+profile marker and the `Sealed` op tag.
 
 The tags are routing hints. The signed block (Section 4) is
 authoritative, and a receiver MUST bind the tags to it with these
@@ -123,7 +136,8 @@ consistency rules (Section 7, steps 11–12):
 - After signature verification, the subject `op` tag MUST equal the
   block's `op` when the block arrived in the clear, and MUST be `Sealed`
   if and only if the block arrived sealed.
-- After payload validation, the subject `task` tag MUST equal the task
+- After payload validation, for a block that arrived **in the clear**,
+  the subject `task` tag MUST equal the task
   id the block carries — `request.message.taskId` for `SendMessage`,
   `request.id` for `GetTask`, `task.id` for `TaskResult` — or `-` when
   the block carries none; and the subject `ctx` tag MUST equal the
@@ -131,6 +145,13 @@ consistency rules (Section 7, steps 11–12):
   `SendMessage`, `task.contextId` for `TaskResult`), or `-` when none.
   (`GetTask` carries no context id and an `Error` block carries neither
   value, so there is nothing to check those tags against.)
+- For a block that arrived **sealed**, the `task` and `ctx` tags are
+  NOT checked at all: they are `-` placeholders by construction
+  (above), and binding them to the block would require the ids to
+  travel outside the seal. Only the `op` rule above binds a sealed
+  mail's subject to its block; every check *on* the unsealed block
+  itself (signature, recipient, payload, …) runs exactly as for
+  clear mail.
 
 A message that violates any of these rules MUST be rejected.
 
@@ -201,7 +222,7 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.11"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
+| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.12"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -231,7 +252,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -320,8 +341,10 @@ execute anything, do not record a task, and **do not send any reply**
 (Section 8.4). Rejected mail is ordinary mail, never a task.
 
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
-   `a2a` tag is not `v0.1.0-alpha.11`, this is not an
-   a2a-mail/0.1.0-alpha.11 message: stop.
+   `a2a` tag does not carry a version compatible with the
+   receiver's own (Section 12) — for this beta, exactly
+   `v0.1.0-alpha.12` — this is not an a2a-mail message of a
+   compatible version: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
    (Section 3.2) with the strict parsing rules of Section 5
@@ -330,14 +353,17 @@ execute anything, do not record a task, and **do not send any reply**
    block MUST be a JSON object, else reject.
 3. **Unsealing.** If the block contains a `sealed` field: the block's
    `binding` MUST be the profile identifier and its `version` MUST be
-   `"0.1.0-alpha.11"` (else reject); decrypt `sealed` with the receiver's
+   compatible with the receiver's own (Section 12; else reject);
+   decrypt `sealed` with the receiver's
    own box private key (Section 10). If decryption fails: reject.
    Parse the plaintext as strict JSON (Section 5; it MUST be an
    object), continue with it as the block, and remember that the
    mail arrived sealed (steps 11 and Section 10 depend on it).
 4. **Binding id and version.** `block.binding` MUST be exactly the
-   profile identifier of Section 4 and `block.version` MUST be exactly
-   `"0.1.0-alpha.11"`, else reject.
+   profile identifier of Section 4 and `block.version` MUST be
+   compatible with the receiver's own version under the rule of
+   Section 12 (an unparseable version is never compatible), else
+   reject.
 5. **Operation.** `block.op` MUST be a non-empty string, else reject.
    Whether the operation is *supported* is decided at dispatch
    (step 13): a fully verified mail naming an operation A2A defines
@@ -366,9 +392,12 @@ execute anything, do not record a task, and **do not send any reply**
     `block.op` when the block arrived in the clear, and MUST be
     `Sealed` if and only if the block arrived sealed, else reject.
 12. **Payload validation** (Section 7.4), for supported operations,
-    followed by the **task/ctx tag consistency** of Section 3.1: the
+    followed by the **task/ctx tag consistency** of Section 3.1: for
+    a block that arrived in the clear, the
     subject `task` and `ctx` tags MUST agree with the values the
-    validated payload carries, else reject. A mail that fails payload
+    validated payload carries, else reject. (For a sealed block the
+    tag consistency does not apply — Section 3.1 — and payload
+    validation alone runs.) A mail that fails payload
     validation or tag consistency has NOT spent its nonce.
 13. **Replay claim and dispatch** (Section 8). Claim the
     `(from, nonce)` pair in a single atomic check-and-set against
@@ -431,6 +460,32 @@ never chosen by the sender for a new task:
 - If `request.message.taskId` names no task held for that sender, the
   receiver MUST NOT create a task under that id; it replies `Error`
   with `TaskNotFoundError` (Section 8.3).
+
+**The taskId rules, collected.** The rules above and in the
+idempotency paragraphs below, stated together (they are implemented
+as one rule set; this paragraph is their summary, added in
+0.1.0-alpha.12 without changing any of them):
+
+- A message that **creates** a task carries no `taskId`; the
+  receiver generates the id and reports it in the `TaskResult`.
+- A **continuation** — a message with a new `messageId` — MUST name
+  the `taskId` of the task it continues. An id the receiver does
+  not hold for that sender is answered `TaskNotFoundError`; an id
+  naming a task in a terminal state is answered
+  `UnsupportedOperationError`.
+- A **re-send** — the same `messageId` under a fresh nonce,
+  recovering a lost `TaskResult` — need NOT name a `taskId`: the
+  message that created the task named none, and the re-send is
+  judged by the identity defined below (`messageId`, `taskId`,
+  `role`, `parts`). When a re-send DOES name a `taskId`, that
+  component is enforced like every other: the re-send matches only
+  the task of that id — on the fingerprint path, on the
+  fingerprint-mismatch fallback, and on the crash-recovery
+  cross-check of Section 9 alike — and a re-send naming a different
+  task is answered `InvalidParamsError`, without the stored
+  fingerprint being rewritten. A re-send naming no `taskId` is
+  judged on the history entry's content (`role` and `parts`)
+  alone.
 
 **Continuation.** A continuation against a task in a **terminal state**
 (`TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`,
@@ -934,15 +989,20 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.11", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.12", "sealed": "<base64>"}
   ```
 
-- The subject `op` tag is `Sealed`; the `task` and `ctx` tags still
-  carry the real task id and context id of the inner block.
+- The subject `op` tag is `Sealed`, and the `task` and `ctx` tags
+  are `-`: since 0.1.0-alpha.12 the real task id and context id of
+  the inner block appear **nowhere** outside the seal (earlier
+  versions carried them in the subject tags). A receiver checks
+  only the `op` tag against a sealed mail's subject (Section 3.1).
 - The human-readable summary of a sealed mail MUST NOT contain any
-  payload plaintext (task text, handler output, …): the summary is
-  outside the seal and readable by every relay. It may state only
-  envelope facts (sender, task id) and that the content is sealed.
+  payload plaintext (task text, handler output, …) and, since
+  0.1.0-alpha.12, MUST NOT name the task id or context id either: the
+  summary is outside the seal and readable by every relay. It may
+  state only envelope facts that identify nothing about the task
+  (the sender, and that the content is sealed).
 - Only the holder of the matching box private key can open it
   (Section 7, step 3). After opening, the inner block goes through the
   full verification procedure, including signature verification: sealing
@@ -977,9 +1037,26 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.11**.
-- A receiver MUST reject any block whose `binding` or `version` value
-  it does not recognise (Section 7, step 4). There is no negotiation.
+  The current version is **0.1.0-alpha.12**.
+- A receiver MUST reject any block whose `binding` it does not
+  recognise, and any block whose `version` is not *compatible* with
+  its own (Section 7, step 4). There is no negotiation. The
+  **compatibility rule** (introduced in 0.1.0-alpha.12) is:
+  - a version string that does not parse as three numeric
+    components with an optional pre-release suffix is never
+    compatible;
+  - if **either** side is a pre-release (`-alpha.N`, `-beta.N`,
+    `-rc.N`, …), only an exact match is compatible — so while an
+    implementation is itself a pre-release, the rule is in
+    practice exact matching, and a beta receiver accepts only its
+    own beta;
+  - with both sides released, **0.x** versions are compatible when
+    major and minor agree (0.1.0 accepts 0.1.3 and vice versa);
+  - from **1.0.0** on, released versions are compatible when the
+    major version agrees.
+  The rule is symmetric — it defines mutual acceptance, not a
+  minimum version — and it applies to the subject marker of
+  Section 3.1 exactly as to the block's `version` field.
 - **Pre-release stages.** While the version is **0.x**, the suffix
   names the stage, and the stage names what may still change:
   - **alpha** (`0.1.0-alpha.N`): the specification is still changing.
@@ -990,9 +1067,19 @@ TEST ONLY keys).
     …). Compatible additions use the extension rule of Section 4
     (extra block fields are signed and ignored by receivers that do
     not understand them).
-  - **beta**: the specification is frozen; only corrections that do
-    not change the wire format are expected, and independent
-    implementations are interoperability-tested against it.
+  - **beta** (`0.1.0-beta.N`): the specification is *not* yet
+    frozen. The wire format may still change, but only for matters
+    recorded as decided — in this specification or in a beta's
+    change notes — and each such change advances N. Anything not
+    so recorded does not change during beta. Independent
+    implementations are interoperability-tested against the
+    current beta. (This definition replaces the earlier one —
+    "beta: the specification is frozen" — which was found unworkable
+    in advance of the beta stage: decided wire changes, such as
+    the key rotation scheduled for a later version, were still
+    outstanding. The definition is therefore adopted in advance,
+    in this alpha; the beta stage itself begins at 0.1.0-beta.0. The formal freeze now happens at 1.0.0, or at
+    its release candidates.)
   - **rc**: a release candidate for 1.0.0; the wire format is the
     1.0.0 format, and only defects are fixed.
   - **1.0.0**: interoperability between independent implementations
@@ -1244,6 +1331,39 @@ TEST ONLY keys).
   before. The fallback is a cross-check for re-deriving a
   message's identity from the record; it does not waive any
   component of that identity.
+  Changes in 0.1.0-alpha.12 relative to 0.1.0-alpha.11 — on the
+  beta proposal of the 0.1.0-alpha.11 re-verification, the stage
+  definition is revised in advance of beta, with two of its three
+  outstanding wire items taken into alpha.12 itself: the beta
+  stage (which begins at 0.1.0-beta.0) is defined under the
+  redefined meaning above (decided matters may still change the
+  wire, each change advancing the beta number; the formal freeze
+  is at 1.0.0 or its rc), and the core version stays at 0.1.0,
+  keeping the sequence monotone (0.1.0-alpha.12 is newer than
+  every earlier 0.1.0 pre-release). The wire changes are: **(C)** a
+  sealed mail no longer exposes the task id or context id
+  outside the seal — the subject `task`/`ctx` tags are `-` and
+  the summary names neither id — and a receiver checks only the
+  `op` tag against a sealed mail's subject (Sections 3.1, 7, 10;
+  earlier sealed mail carried the real ids in its subject tags,
+  so alpha.12 sealed mail and alpha sealed mail differ in the
+  envelope, not only in the version field); and **(D)** version
+  acceptance is the compatibility rule stated above, replacing
+  exact-match recognition (Sections 4, 7, 12) — while both this
+  implementation and its peers are pre-releases the rule still
+  amounts to exact matching, so alpha.12 and 0.1.0-alpha.11 do NOT
+  interoperate (the version travels inside the signed block).
+  Without wire change: **(B)** the taskId rules are collected
+  and stated explicitly in Section 8.1; a "Known limitations"
+  section (Section 15) is added; and the release gains a
+  CHANGELOG, a deterministic vector generator
+  (`vectors/generate_vectors.py`) and an independent signature
+  checker (`vectors/verify_signatures.py`). Item **(A)** of the
+  same proposal — signing-key rotation (per-peer key sets with
+  key ids, validity windows, revocation) — is deliberately NOT
+  in alpha.12: it is scheduled for a later version (0.1.0-alpha.14)
+  and is recorded as a known limitation until then
+  (Section 15).
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.
@@ -1265,7 +1385,11 @@ TEST ONLY keys).
   so a leaked mail cannot be replayed against a third agent.
 - **Confidentiality.** Plain blocks are readable by any mail relay or
   mailbox that handles the mail. Use the sealed form (Section 10) when
-  the content requires it. Sealing does not hide the subject tags.
+  the content requires it. Sealing hides the block, the summary's
+  content, and — since 0.1.0-alpha.12 — the task and context ids in
+  the subject; it does not hide the profile marker, the fact that
+  the mail is sealed, the sender/recipient mail addresses, or the
+  mail's timing and size.
 - **Denial of service.** The expensive steps are ordered so that
   unverifiable mail is cheap to drop: envelope extraction, strict
   JSON parsing of the block, and (for sealed mail) decryption come
@@ -1287,4 +1411,65 @@ each (accept / reject, and why), and dedicated TEST ONLY keys.
 `vectors/verify_vectors.py` replays every case against the reference
 implementation and checks the outcomes. An independent implementation
 should be able to reproduce the same accept/reject decision for every
-case.
+case. The cases are produced by `vectors/generate_vectors.py`, which
+regenerates them deterministically (fixed TEST ONLY keys, fixed ids,
+fixed clock, fixed sealing ephemeral key) — re-running it changes
+nothing. `vectors/verify_signatures.py` checks the cases' signatures
+(and the sealed case's opening) *without* the reference
+implementation, using only a JCS implementation and an Ed25519 /
+X25519 library, as an independent implementation would.
+
+## 15. Known limitations
+
+Properties of this version that are deliberate but worth stating in
+one place. None of them is a defect against the sections above; each
+names a boundary of what the profile currently promises.
+
+- **The `contextId` does not determine a message's identity.** The
+  idempotency identity of Section 8.1 is `messageId`, `taskId`,
+  `role` and `parts` only. A re-send carrying the same content
+  under a *different* `contextId` is answered with the original
+  message's stored task (whose `contextId` is the one the reply
+  carries). Keeping a `messageId` unique to one message — and to
+  one conversation — is the sender's obligation under A2A; the
+  receiver compares content and does not police it further.
+- **The taskId rules are asymmetric by design.** A re-send need
+  not name a `taskId` at all (Section 8.1, "The taskId rules,
+  collected"); it is enforced only when named. Senders recovering
+  a lost result therefore do not need to know the receiver's
+  task id — but a re-send that names a *wrong* one is refused,
+  not corrected.
+- **A re-send whose record is gone cannot be recognised.** When
+  both the message index entry (fingerprint) AND the committed
+  task (whose history is the cross-check's record) have been
+  pruned or lost, a re-send is indistinguishable from a new
+  message: it executes again. Idempotent re-answering is
+  guaranteed only while at least one of the two records survives,
+  and the retention rules of Section 9 are sized to that end.
+- **No key rotation.** Each peer has exactly one signing key and
+  one box key in the registry. There is no key id, no validity
+  window, and no in-band rollover or revocation: replacing a key
+  is a fresh out-of-band exchange (Sections 11, 13). Per-peer key
+  sets with key ids are a decided item for a later version
+  (0.1.0-alpha.14; Section 12) and are NOT part of this version.
+- **Plain mail is readable on the path.** An unsealed block —
+  including its summary — can be read by every relay and mailbox
+  that handles the mail. Only the sealed form (Section 10)
+  provides confidentiality, and even it exposes the envelope
+  facts listed in Section 13.
+- **Replay protection is bounded by retention.** The processed
+  set is retained 32 days (Section 9) and the signed `sentAt`
+  freshness window is 30 days (Section 7, step 10); a replay
+  older than that horizon is rejected by freshness, not by the
+  processed set, and no protection is promised beyond it.
+- **The payload schema is pinned to `a2a-sdk==1.4.0`.** The
+  reference implementation validates payloads with the official
+  SDK at exactly that version (A2A v1.0 as that SDK defines it).
+  A future SDK — or a future A2A version — is adopted only by a
+  new profile version, never silently.
+- **Unsupported operations.** `SendStreamingMessage`,
+  `CancelTask`, `ListTasks`, `SubscribeToTask`, the four
+  task-push-notification configuration operations, and
+  `GetExtendedAgentCard` are answered -32004 (Section 8.5); any
+  other operation name is answered -32601. There is no streaming,
+  no cancellation, and no push notification in this profile.

@@ -1,29 +1,29 @@
 From: mallory@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.11 #op:SendMessage #task:-
- #ctx:13fa0032-a423-4dbe-ab7a-40cbf3e49863
+Subject: #a2a:v0.1.0-alpha.12 #op:SendMessage #task:-
+ #ctx:44444444-5555-4666-8777-888888888888
 Message-ID: <vector-04@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from mallory (context 13fa0032-a423-4dbe-ab7a-40cbf3e49863).
+A2A SendMessage from mallory (context 44444444-5555-4666-8777-888888888888).
 trust me
 
 ---A2A-JSON---
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "op": "SendMessage",
   "from": "mallory",
   "to": "bob",
-  "nonce": "cbfe2bb3-5194-45ed-80fb-b816ea082beb",
-  "sentAt": "2026-12-04T10:08:57.473950+00:00",
+  "nonce": "00000000-0000-4000-8000-000000000005",
+  "sentAt": "2026-12-04T00:00:03+00:00",
   "request": {
     "message": {
-      "messageId": "329790d9-fbdc-4cb1-86ec-c0f40d51d199",
-      "contextId": "13fa0032-a423-4dbe-ab7a-40cbf3e49863",
+      "messageId": "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+      "contextId": "44444444-5555-4666-8777-888888888888",
       "role": "ROLE_USER",
       "parts": [
         {
@@ -32,7 +32,7 @@ trust me
       ]
     }
   },
-  "sig": "Qck0tbgT9B49h0GsQrmF5+YlPwcCpyxzPT3GnwoyTvKuGjjGw+z/Re8A2xiWnM5kaLL=
-6RwbKKRm1v/O4TF5RAg=3D=3D"
+  "sig": "IrHsGV+88dkVOPYj3K6CAQ64huv5qlOXQKuyNGmWIWEVEMftVI1EkBS7pF/cOJ1H9O9=
+yu7e7mjRs2SBNPhXjBA=3D=3D"
 }
 ---END A2A---

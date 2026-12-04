@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.11 #op:SendMessage #task:-
+Subject: #a2a:v0.1.0-alpha.12 #op:SendMessage #task:-
  #ctx:11111111-2222-4333-8444-555555555555
 Message-ID: <vector-03@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
@@ -14,12 +14,12 @@ hello from the test vectors
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
-  "nonce": "d3e50a32-a5f7-419f-9909-5730f5f875e8",
-  "sentAt": "2026-12-04T10:08:57.463650+00:00",
+  "nonce": "00000000-0000-4000-8000-000000000001",
+  "sentAt": "2026-12-04T00:00:00+00:00",
   "request": {
     "message": {
       "messageId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
@@ -32,7 +32,7 @@ hello from the test vectors
       ]
     }
   },
-  "sig": "La/jBu0dTRSbHg604Xivs2l/5me0R7hP8gLpc5gB5TqGxQSe9TiZsbdL+BJT0hrMzsV=
-nTbFNABbKxQsH1XdEDg=3D=3D"
+  "sig": "m/mhW5W+LL43GJ2ErluFbuvEnV+UcG4Ut1Gurg9FOLY2dZkQ9ShVfWPnULlzuxe900Z=
+qfsIyXOUPcI6ss3ovCQ=3D=3D"
 }
 ---END A2A---

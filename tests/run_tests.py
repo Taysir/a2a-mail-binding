@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.11. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.12. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -2204,6 +2204,129 @@ def t_crash_recovery_rejects_different_task_id():
         "an index entry was written from the unverified match"
 
 
+def t_version_compatibility_matrix():
+    # 0.1.0-alpha.12 (D): version acceptance is the compatibility rule
+    # of SPEC Section 12, implemented by envelope.versions_compatible
+    # and applied to the block version and the subject marker alike.
+    # While either side is a pre-release only an exact match counts —
+    # so for THIS beta the rule is in practice exact matching — but
+    # the released-version cases are pinned here against a
+    # hypothetical non-pre-release own version.
+    from a2a_mail.envelope import versions_compatible as vc
+    # Same version, either stage.
+    assert vc("0.1.0-alpha.12", "0.1.0-alpha.12")
+    assert vc("0.1.0", "0.1.0")
+    # 0.x released: same major.minor is mutually acceptable.
+    assert vc("0.1.0", "0.1.3") and vc("0.1.3", "0.1.0")
+    assert not vc("0.1.0", "0.2.0")
+    assert not vc("0.1.9", "0.2.0")
+    # Pre-release on either side: exact match only.
+    assert not vc("0.1.0-alpha.12", "0.1.0-alpha.13")
+    assert not vc("0.1.0-alpha.13", "0.1.0-alpha.12")
+    assert not vc("0.1.0", "0.1.0-alpha.12")
+    assert not vc("0.1.0-alpha.12", "0.1.0")
+    assert vc("1.0.0-rc.1", "1.0.0-rc.1")
+    assert not vc("1.0.0-rc.1", "1.0.0-rc.2")
+    assert not vc("1.0.0-rc.1", "1.0.0")
+    # 1.0.0 and later, released: same major is mutually acceptable.
+    assert vc("1.0.0", "1.2.3") and vc("1.2.3", "1.0.0")
+    assert not vc("2.0.0", "1.0.0")
+    assert not vc("1.0.0", "2.0.0")
+    # Unparseable versions are never compatible.
+    for bad in ("banana", "", "0.2", "0.1.0.1", "v0.1.0", None, 42):
+        assert not vc(bad, "0.1.0-alpha.12"), bad
+        assert not vc("0.1.0-alpha.12", bad), bad
+    # Against this implementation's own (pre-release) version the
+    # rule collapses to exact matching.
+    assert vc(PROFILE_VERSION)
+    assert not vc("0.1.0-alpha.11")
+    assert not vc("0.1.0")
+
+
+def t_incompatible_block_version_rejected():
+    # 0.1.0-alpha.12 (D): a validly signed block whose version is not
+    # compatible with the receiver's is rejected at the version step
+    # (the rejection behaviour is the pre-existing one for an
+    # unrecognised version; only the criterion changed). A subject
+    # marker carrying an incompatible version is rejected even
+    # earlier, at subject parsing.
+    a, b = fresh_pair()
+    req = {"message": {"messageId": "m-ver1", "role": "ROLE_USER",
+                       "parts": [{"text": "hi"}]}}
+    old = signed_block(a, "SendMessage", nonce="n-ver1", request=req)
+    old["version"] = "0.1.0-alpha.11"
+    del old["sig"]
+    old["sig"] = crypto.sign(a.sign_priv, _canonical(old))
+    expect_binding_error(b, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", old),
+                         "incompatible profile version")
+    garbage = signed_block(a, "SendMessage", nonce="n-ver2", request=req)
+    garbage["version"] = "banana"
+    del garbage["sig"]
+    garbage["sig"] = crypto.sign(a.sign_priv, _canonical(garbage))
+    expect_binding_error(b, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", garbage),
+                         "incompatible profile version")
+    s, body = a.compose_send_message("bob", "hi")
+    old_subject = (f"#a2a:v0.1.0-alpha.11 #op:SendMessage "
+                   f"#task:- #ctx:-")
+    expect_binding_error(b, old_subject, body, "not an a2a-mail")
+
+
+def t_sealed_subject_hides_task_and_context():
+    # 0.1.0-alpha.12 (C): a sealed mail exposes neither the task id nor
+    # the context id outside the seal — the subject tags are "-"
+    # placeholders and the summary names neither id.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "secret hello", seal=True,
+                                     context_id="ctx-hidden-1")
+    assert "#op:Sealed" in s and "#task:-" in s and "#ctx:-" in s, s
+    assert "ctx-hidden-1" not in s and "ctx-hidden-1" not in body
+    reply = b.receive(s, body)
+    assert reply and "#op:Sealed" in reply[0]
+    assert "#task:-" in reply[0] and "#ctx:-" in reply[0], reply[0]
+    import json as _json
+    inner = envelope.parse_body(reply[1])
+    opened = _json.loads(crypto.unseal(a.box_priv, inner["sealed"]))
+    task_id = opened["task"]["id"]
+    # The ids exist only inside the seal: the reply's subject and the
+    # whole reply body outside the ciphertext carry neither.
+    assert task_id not in reply[0] and task_id not in reply[1]
+    assert "ctx-hidden-1" not in reply[0] and "ctx-hidden-1" not in reply[1]
+    # A sealed GetTask hides the queried task id the same way.
+    s2, body2 = a.compose_get_task("bob", "task-hidden-1", seal=True)
+    assert "#op:Sealed" in s2 and "#task:-" in s2 and "#ctx:-" in s2, s2
+    assert "task-hidden-1" not in s2 and "task-hidden-1" not in body2
+
+
+def t_sealed_receive_ignores_subject_task_ctx_tags():
+    # 0.1.0-alpha.12 (C), the receiving half: for sealed mail only the
+    # op tag binds the subject to the block. The task/ctx tags are
+    # NOT checked — wrong values, or no tags at all, are accepted —
+    # while every check on the unsealed block itself runs as usual.
+    a, b = fresh_pair()
+    s, body = a.compose_send_message("bob", "secret hello", seal=True,
+                                     context_id="ctx-hidden-2")
+    bogus = envelope.build_subject("Sealed", "some-other-task",
+                                   "some-other-ctx")
+    reply = b.receive(bogus, body)
+    assert reply and "#op:Sealed" in reply[0]
+    s2, body2 = a.compose_send_message("bob", "secret again", seal=True)
+    bare = f"#a2a:v{PROFILE_VERSION} #op:Sealed"
+    reply2 = b.receive(bare, body2)
+    assert reply2 and "#op:Sealed" in reply2[0]
+    # The op tag still binds: a sealed body under a plain op tag is
+    # rejected, exactly as before.
+    expect_binding_error(b, envelope.build_subject("SendMessage"), body2,
+                         "does not match")
+    # And plain (unsealed) mail keeps the full tag check.
+    s3, body3 = a.compose_send_message("bob", "plain hello",
+                                       context_id="ctx-plain-1")
+    expect_binding_error(
+        b, envelope.build_subject("SendMessage", "bogus-task", "ctx-plain-1"),
+        body3, "does not match")
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2278,5 +2401,9 @@ if __name__ == "__main__":
     check("legacy fingerprint entry with different content stays -32602", t_legacy_fingerprint_entry_with_different_content_still_rejected)
     check("legacy fingerprint entry with a different taskId stays -32602, no heal", t_legacy_fingerprint_entry_with_different_task_id_rejected)
     check("crash recovery rejects a different taskId", t_crash_recovery_rejects_different_task_id)
+    check("version compatibility matrix (SPEC 12 rule)", t_version_compatibility_matrix)
+    check("incompatible block version rejected", t_incompatible_block_version_rejected)
+    check("sealed subject and summary hide task/context ids", t_sealed_subject_hides_task_and_context)
+    check("sealed receive checks only the op subject tag", t_sealed_receive_ignores_subject_task_ctx_tags)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

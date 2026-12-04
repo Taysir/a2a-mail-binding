@@ -1,6 +1,8 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.11 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+(For a sealed mail the task/ctx tags are always "-": the ids stay
+inside the seal — see binding.py and SPEC Section 10.)
 Body:
     <human-readable summary, free text>
 
@@ -19,7 +21,7 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.11"
+PROFILE_VERSION = "0.1.0-alpha.12"
 # The profile identifier is a NAME in tag URI form (RFC 4151), not a
 # locator: it does not resolve, and it does not change between profile
 # versions (the version travels in its own field). The tag authority
@@ -52,6 +54,49 @@ BLOCK_END = "---END A2A---"
 MAX_BLOCK_BYTES = 256 * 1024  # the JSON block must fit in 256 KiB
 _TAG = re.compile(r"#(a2a|op|task|ctx):([^\s]+)")
 
+_VERSION = re.compile(
+    r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$")
+
+
+def parse_version(value):
+    """Parse a profile version string ("0.1.0-alpha.12") into
+    (major, minor, patch, prerelease-or-None), or return None when
+    the string is not a version of this profile's scheme (three
+    numeric components, with an optional dot-separated pre-release
+    suffix)."""
+    if not isinstance(value, str):
+        return None
+    m = _VERSION.match(value)
+    if m is None:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4))
+
+
+def versions_compatible(received, own=PROFILE_VERSION) -> bool:
+    """Whether a block (or subject marker) carrying version
+    `received` is acceptable to a receiver running version `own`
+    (SPEC Section 12, the compatibility rule introduced in
+    0.1.0-alpha.12):
+
+    - a version string that does not parse is never compatible;
+    - if EITHER side is a pre-release, only an exact match is
+      compatible — so while this implementation is itself a
+      pre-release, the rule is in practice exact matching;
+    - with both sides released, 0.x versions are compatible when
+      major and minor agree (0.1.0 with 0.1.3), and versions from
+      1.0.0 on are compatible when the major version agrees.
+
+    The check is symmetric: "mutually acceptable" is the rule, not
+    "at least as new"."""
+    r, o = parse_version(received), parse_version(own)
+    if r is None or o is None:
+        return False
+    if r[3] is not None or o[3] is not None:
+        return r == o
+    if o[0] == 0:
+        return r[0] == 0 and r[1] == o[1]
+    return r[0] == o[0]
+
 
 def build_subject(op: str, task_id: str = "", context_id: str = "") -> str:
     return f"#a2a:{SUBJECT_TAG} #op:{op} #task:{task_id or '-'} #ctx:{context_id or '-'}"
@@ -59,9 +104,12 @@ def build_subject(op: str, task_id: str = "", context_id: str = "") -> str:
 
 def parse_subject(subject: str) -> dict:
     tags = dict(_TAG.findall(subject or ""))
-    if tags.get("a2a") != SUBJECT_TAG:
+    marker = tags.get("a2a", "")
+    sender_version = marker[1:] if marker.startswith("v") else ""
+    if not versions_compatible(sender_version):
         raise ValueError(f"not an a2a-mail/{PROFILE_VERSION} subject")
-    return {"op": tags.get("op", ""), "task": tags.get("task", "-"), "ctx": tags.get("ctx", "-")}
+    return {"op": tags.get("op", ""), "task": tags.get("task", "-"),
+            "ctx": tags.get("ctx", "-"), "version": sender_version}
 
 
 def build_body(summary: str, block: dict) -> str:

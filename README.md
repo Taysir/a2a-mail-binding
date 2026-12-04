@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.11 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.12 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -11,6 +11,12 @@ An implementation of a binding profile that keeps the A2A data model
 transport (Layer 3) with email. It is an unofficial, local specification,
 not an official binding (the official bindings are JSON-RPC / gRPC /
 HTTP+JSON only).
+
+The current stage is **alpha** (in the sense of SPEC §12: the
+specification is not yet frozen; the wire may change for matters
+decided, and the number advances each time. The formal freeze is at
+1.0.0 (or its rc)). A summary of the change history is in
+`CHANGELOG.md`; the normative record is SPEC §12.
 
 Design premises (settled in the design discussions of 2026-12-01 to
 2026-12-04):
@@ -26,7 +32,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.11 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -37,7 +43,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -82,11 +88,24 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.11", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.12", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
 also answered sealed.
+From 0.1.0-alpha.12, a sealed mail's subject task/ctx tags are also
+`-`, so the taskId and contextId do not appear outside the seal, and
+the summary does not write either ID. On receive, the subject check
+for sealed mail covers only the `#op:` tag and the task/ctx tags are
+not checked (the checks against the decrypted block are all performed
+as before). The subject checking of plain mail is unchanged.
+
+Whether a version is accepted follows the compatibility rule
+(SPEC §12): a version that cannot be interpreted is not accepted; if
+either side is a prerelease, only an exact match (this version is a
+prerelease, so in effect an exact match); between releases, 0.x
+accepts a matching major and minor, and 1.0.0 and later accept a
+matching major.
 
 ## Implementation (src/a2a_mail/)
 
@@ -159,8 +178,10 @@ also answered sealed.
   `historyLength` for GetTask and SendMessage (the reply's history is
   truncated to the last N entries; an invalid value gets -32602), the
   TaskResult acceptance rule, checking the subject task/ctx tags
-  against the block, and the -32004 reply to a continuation addressed
-  to a terminal task live here; `returnImmediately` is out of scope
+  against the block (for sealed mail, only the op tag;
+  0.1.0-alpha.12), the version compatibility rule (SPEC §12), and the
+  -32004 reply to a continuation addressed to a terminal task live
+  here; `returnImmediately` is out of scope
   and is never rejected whatever its value), and receive_email
   (extracts the text/plain part from a raw RFC 5322 mail and processes
   it; multipart, charsets, ignoring attachments, and the size cap live
@@ -183,8 +204,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 73 items pass (2026-12-04, after the
-  0.1.0-alpha.11 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 77 items pass (2026-12-04, after the
+  0.1.0-alpha.12 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -253,9 +274,21 @@ also answered sealed.
   the current form (a second re-send then matches by fingerprint
   directly), and a re-send with different content against an
   old-projection entry staying at -32602 with its fingerprint not
-  rewritten
+  rewritten, representative cases of the version compatibility rule
+  (the same version, two 0.1.x versions, a mismatch between
+  prereleases, two 1.x versions, an uninterpretable version),
+  rejection of a block whose version is incompatible, the taskId and
+  contextId not appearing in a sealed mail's subject or summary, and
+  a sealed receive not checking the subject task/ctx tags (while the
+  plain-mail checking remains in force)
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
+- `vectors/verify_signatures.py` — independent verification that does
+  not import a2a_mail (with JCS + PyNaCl only, it verifies the
+  signatures of all vectors and checks that the sealed case opens)
+- `vectors/generate_vectors.py` — deterministic regeneration of the
+  vectors (TEST ONLY keys, fixed IDs, a fixed clock, and a fixed
+  sealing ephemeral key; running it twice produces no difference)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
   through the whole flow (SendMessage → TaskResult → ledger record →
   GetTask). No mail server is used
@@ -274,6 +307,54 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.12 (2026-12-04, adopting Bob's beta proposal)
+
+Alongside this version, the definition of beta itself was revised in
+SPEC §12: not "specification frozen", but "the wire may change only
+for decided matters, advancing the beta number each time; the formal
+freeze is at 1.0.0 (or its rc)". This version includes, in addition to
+(B) documentation and release preparation, the wire changes (C) and
+(D). (A) key rotation is deferred to a later version.
+
+- (D) **Version compatibility**: acceptance of a version on receive
+  was changed from an exact match to a compatibility rule
+  (`envelope.versions_compatible`; the rule is written into SPEC §12).
+  A version that cannot be interpreted is not accepted. If either
+  side is a prerelease, only an exact match (the SPEC also notes that
+  while this profile's own version is a prerelease, this is in effect
+  an exact match). Between releases, 0.x accepts mutually when major
+  and minor agree, and 1.0.0 and later accept mutually when the major
+  agrees. The rejection behaviour is the same as for a version
+  mismatch before
+- (C) **Subjects of encrypted mail**: for sealed mail the subject
+  tags are `#task:-` and `#ctx:-`, so the taskId and contextId do not
+  appear in the subject. The summary no longer includes either ID
+  either (the previous sealed summary included the contextId, which
+  was removed). On receive, for sealed mail the subject check covers
+  only `#op:` and the task/ctx tags are not checked (the checks
+  inside the decrypted block are all performed as before). Plain
+  mail's subjects are unchanged
+- (B) **Documenting the taskId rules**: the current rules (on a
+  re-send of a continuation message a taskId is not required; when
+  one is claimed it must agree with the saved task's id; and so on)
+  were collected and written into SPEC §8.1 as "The taskId rules,
+  collected". No implementation change
+- A **"Known limitations" section (§15)** was added to the SPEC: that
+  contextId does not decide identity, the taskId rules, that a
+  re-send is impossible if both an old fingerprint and the history
+  are lost, that key rotation is not yet implemented (planned for a
+  later version), that plain mail can be read on the delivery path,
+  that replay protection holds within the retention period (32 days),
+  the pinning to `a2a-sdk==1.4.0`, and the list of unsupported
+  operations
+- **Release preparation**: `vectors/generate_vectors.py`
+  (deterministic vector regeneration) and
+  `vectors/verify_signatures.py` (independent signature verification
+  that does not import a2a_mail) were bundled, and `CHANGELOG.md` was
+  newly created (the normative record is SPEC §12). The vectors were
+  regenerated for the new version (the version is covered by the
+  signature, so every vector changes)
 
 ## Changes in 0.1.0-alpha.11 (2026-12-04, resolving Bob's 1 new finding from the previous version's re-verification)
 
@@ -655,14 +736,20 @@ References can be specified, and a handler can return a complete Task
   as authoritative
 - `vectors/` — a set of test vectors produced by actually running the
   implementation (`.eml` inputs plus a manifest of expected outcomes).
-  Every case can be re-verified with `vectors/verify_vectors.py`
+  Every case can be re-verified with `vectors/verify_vectors.py`,
+  regenerated deterministically with `vectors/generate_vectors.py`,
+  and its signatures verified independently of a2a_mail with
+  `vectors/verify_signatures.py`
+- `CHANGELOG.md` — a summary of the changes in each version (the
+  normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.11, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.12, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →
-  beta (specification frozen plus interoperability testing) → rc
-  (release candidate) → 1.0.0 (interoperability stable) (SPEC §12)
+  beta (the wire may change only for decided matters, advancing the
+  number each time; the freeze is at 1.0.0 / its rc) → rc (release
+  candidate) → 1.0.0 (interoperability stable) (SPEC §12)
 
 **The line on keys**: this distribution contains no operational public
 or private keys at all. The only keys in `vectors/keys.json` are
