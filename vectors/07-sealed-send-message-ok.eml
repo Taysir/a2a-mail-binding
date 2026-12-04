@@ -1,29 +1,29 @@
 From: alice@example.com
 To: bob@example.com
-Subject:  #a2a:v0.1.0-alpha.4 #op:Sealed #task:-
- #ctx:91ff814b-1b69-4eed-91c8-4c371cb9fdca
+Subject: #a2a:v0.1.0-alpha.5 #op:Sealed #task:-
+ #ctx:6719212a-73c5-4c0b-ba6b-ca9e5a1e91e7
 Message-ID: <vector-07@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from alice (context 91ff814b-1b69-4eed-91c8-4c371cb9fdca).
+A2A SendMessage from alice (context 6719212a-73c5-4c0b-ba6b-ca9e5a1e91e7).
 [sealed payload: the task content is encrypted for the recipient and is not s=
 hown here]
 
 ---A2A-JSON---
 {
-  "binding": "urn:a2a-mail:binding",
-  "version": "0.1.0-alpha.4",
-  "sealed": "b90AGwurEkb1fNokcWKGr9WMyvbCKz6dqt/TcuFjS0fYuHY/AIjpPahgFL1hTYVa=
-xYi2agCLsL+LaVLZNsBFiRbSRL790RJ7qmzSwJlXgz32wbDsPSrqANz0mFD2Ja+5eJhty69ve4YZN=
-MHWd7xhXFrmjq7BaqDGT7mbFlQ5m+iVdFFoQHWz6lK6cpiYMV2iCZK/Wy57hp4HyBpnHmDuXIjjLP=
-iZTthhH8Ysa2nOJPRXvYTTv5OtkheFc60eUZ4aW5W4Z0mTpPyzaShg4LSBiZDvm7C+1lgnH4RwOiL=
-YMG16drugNxD1SGFmaee43dTj09ASlG0g9vGjWmaQdxTq5GOmoQGE+WxhIBeeNKjFvOZ5iIQMVfc4=
-jAxlqeXU5EXmse1tg+IAmfxb1k0YHu/KhhHzfOtbC4JMivJELXljUTnldgcNe8N92GqCoPWONvfMa=
-mO2KjztOiVfPDm4FT4ZPSc8mv8ChFz8mHl28FyMJ70pPgwmx2qbCHtJE4/pqjrd14siRR9GAGnoor=
-GiVQFmE5nokHtgaCesQQixtsTsgvgWZKp2gUuzR+DD1L/LLGIwS0WXf56lDWZ6Vt4f/rXvLeI2OH4=
-L68UJaUAbiubptQE2a5Uu43rWgkopUwpXzBT6/911rk1kyDUokF6elQCIPZwMF9b/mk7nDqYkmGIp=
-L5InkJhomCLGkdZaDedwzisPzohyf2RdsyV3hAsBbRc=3D"
+  "binding": "tag:example.com,2026:a2a-mail-binding",
+  "version": "0.1.0-alpha.5",
+  "sealed": "fetp7z99euL8tYycd7PXH+Yxy8AAXScCOa+tq/8VJViJhR4k8FSaxEBk3ioCfNZ9=
+jL/lv4rMio5+nXB107gCk5P35cv2b1OWrKvQHPClfLESAxMxu/DuIugxJmrPxNCNDo2+oD6OtdcqD=
+qNgQGM6uu05VRlalxVFkOIVdFqf8KVPx1CmGZqXEu2qK81yoZ8j92hAwPAVFNymLc4K8pWveb5oWE=
+PUPJ9gGUG5M0dHk6X6vUAlEsMQYOI7AQvIsfnTWpXyGFqCx24ehNxLY5vE9RzwHT8LJ19iW+p2niK=
+nX6DhS30NflryOu31hBsZHvw//dXs0x5+FBbAuIv32sPcswMxdGgVIlPk3DI6Nt4qwfoCkOFv8R8x=
+0sGD2ChgA82xmml1N6bbmguf+ZP6q8Fqn5zn90BwCs9VDDVjmZswDp7CdyTN5qy4gaCUPn6L8T4k3=
+MF8CUr8sLoXDTL9w84o4W7heoskVUCU2nKCvF4VWLkwB6lZ/jKflCs59H0MACQWV6WI/z9iOLjitS=
+qFJJOmy3RJ/Iy6Y/lwfndtmlrxSrHngclxqXJRtro/C6LvDxws4xDvv00utpd9ISiTgUq4g/yec2m=
+x/fokkidtzcmOnYaxYopm+/tojuHrgTIiCcyWu0VhinLNZOMhbNZQNnn5wBPDJeWZnGuX5d0GdxBX=
+57j0wH6/FnK8/BQ4QTYXUikKJFlp/a6jdxwwegI0Fw=3D=3D"
 }
 ---END A2A---

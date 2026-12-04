@@ -79,7 +79,8 @@ def main():
     print("== 3) Alice records the result ==")
     out = deliver(r_eml, alice)
     assert out is None
-    tasks = list(alice.ledger.data["tasks"].values())
+    tasks = [t for scope in alice.ledger.data["tasks"].values()
+             for t in scope.values()]
     assert len(tasks) == 1
     task = tasks[0]
     print("task state:", task["status"]["state"])

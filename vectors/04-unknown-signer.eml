@@ -1,37 +1,37 @@
 From: mallory@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.4 #op:SendMessage #task:-
- #ctx:72d05415-1da6-49bf-9c06-00b9e27944bc
+Subject: #a2a:v0.1.0-alpha.5 #op:SendMessage #task:-
+ #ctx:fa9a8a5c-ba5b-4090-b93e-1b1b99802b6a
 Message-ID: <vector-04@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A SendMessage from mallory (context 72d05415-1da6-49bf-9c06-00b9e27944bc).
-a message from an unregistered agent
+A2A SendMessage from mallory (context fa9a8a5c-ba5b-4090-b93e-1b1b99802b6a).
+trust me
 
 ---A2A-JSON---
 {
-  "binding": "urn:a2a-mail:binding",
-  "version": "0.1.0-alpha.4",
+  "binding": "tag:example.com,2026:a2a-mail-binding",
+  "version": "0.1.0-alpha.5",
   "op": "SendMessage",
   "from": "mallory",
   "to": "bob",
-  "nonce": "227507ca-e51f-4834-bad2-4c2d2e8353db",
-  "sentAt": "2026-12-04T00:20:48.583615+00:00",
+  "nonce": "c28e106b-31a4-4aa9-9f94-45566c339af0",
+  "sentAt": "2026-12-04T03:27:15.356849+00:00",
   "request": {
     "message": {
-      "messageId": "55b94afe-504f-443c-881e-ef675fbb4642",
-      "contextId": "72d05415-1da6-49bf-9c06-00b9e27944bc",
+      "messageId": "faa57dd7-938d-4032-9fd8-d7bceebcad09",
+      "contextId": "fa9a8a5c-ba5b-4090-b93e-1b1b99802b6a",
       "role": "ROLE_USER",
       "parts": [
         {
-          "text": "a message from an unregistered agent"
+          "text": "trust me"
         }
       ]
     }
   },
-  "sig": "DBWdzpUgLubnrMU7426PCzjEduGsHiOaL0FPb/rG9afcgO4Qu/IjxbmrLHSE20RbcHk=
-ocoa/1QNWPqdIzSBIAg=3D=3D"
+  "sig": "Kjcsvtth+Qu22qn4+s1As+a7ZhNouxjcmQLsNmPfKacnyqcBtoCO+aqij34sixjKqEs=
+m6CYhKVu5rNLAMKrODQ=3D=3D"
 }
 ---END A2A---

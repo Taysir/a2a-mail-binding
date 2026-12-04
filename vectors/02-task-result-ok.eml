@@ -1,35 +1,35 @@
 From: bob@example.com
 To: alice@example.com
-Subject: #a2a:v0.1.0-alpha.4 #op:TaskResult
- #task:94883446-0d4f-48d3-bafc-5bc3939d91fb
- #ctx:79df5f42-66ba-487f-8cb4-fe5a444de661
+Subject: #a2a:v0.1.0-alpha.5 #op:TaskResult
+ #task:26a70a4c-7b60-455b-bc31-c85e307cecf6
+ #ctx:0756870a-1489-4d8f-b217-25468133c0a3
 Message-ID: <vector-02@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
-A2A TaskResult from bob: task 94883446-0d4f-48d3-bafc-5bc3939d91fb state TASK=
+A2A TaskResult from bob: task 26a70a4c-7b60-455b-bc31-c85e307cecf6 state TASK=
 _STATE_COMPLETED.
 
 ---A2A-JSON---
 {
-  "binding": "urn:a2a-mail:binding",
-  "version": "0.1.0-alpha.4",
+  "binding": "tag:example.com,2026:a2a-mail-binding",
+  "version": "0.1.0-alpha.5",
   "op": "TaskResult",
   "from": "bob",
   "to": "alice",
-  "nonce": "39a14227-a334-4270-8490-c06777706728",
-  "sentAt": "2026-12-04T00:20:48.580603+00:00",
+  "nonce": "7ccfb30e-ec95-424f-8611-a46fe99e2805",
+  "sentAt": "2026-12-04T03:27:15.349128+00:00",
   "task": {
-    "id": "94883446-0d4f-48d3-bafc-5bc3939d91fb",
-    "contextId": "79df5f42-66ba-487f-8cb4-fe5a444de661",
+    "id": "26a70a4c-7b60-455b-bc31-c85e307cecf6",
+    "contextId": "0756870a-1489-4d8f-b217-25468133c0a3",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-04T00:20:48.577236Z"
+      "timestamp": "2026-12-04T03:27:15.340846Z"
     },
     "artifacts": [
       {
-        "artifactId": "0513bbfa-d692-4656-ae76-081af75ff75e",
+        "artifactId": "a10a8ed8-18f2-495e-b320-7ab7e326ca9e",
         "name": "result",
         "parts": [
           {
@@ -40,9 +40,9 @@ _STATE_COMPLETED.
     ],
     "history": [
       {
-        "messageId": "4beb2555-c4b3-48e5-b9a4-3ef978e50371",
-        "contextId": "79df5f42-66ba-487f-8cb4-fe5a444de661",
-        "taskId": "94883446-0d4f-48d3-bafc-5bc3939d91fb",
+        "messageId": "e373574f-dda7-4af3-98e4-208ee595ef4c",
+        "contextId": "0756870a-1489-4d8f-b217-25468133c0a3",
+        "taskId": "26a70a4c-7b60-455b-bc31-c85e307cecf6",
         "role": "ROLE_USER",
         "parts": [
           {
@@ -52,7 +52,7 @@ _STATE_COMPLETED.
       }
     ]
   },
-  "sig": "UybIbrwyABf+Sj+g/UNcFMqhEDfbhFvZHly5fwQM4PmFxQja8ZeVhH2hoMwmvdxHWpL=
-Ddbtr+d25Gz1TJHqTBw=3D=3D"
+  "sig": "gCtBgzGyk4fIluNOO8/ZxSdqrf3wwmAD5sO0++AsUtYTAtMm0xM0r9LaorkzXUAyrrj=
+KR2vXCXVvxKpriYtGAw=3D=3D"
 }
 ---END A2A---

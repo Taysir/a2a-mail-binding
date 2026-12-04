@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.4. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.5. Run with the venv python."""
 import os
 import sys
 import tempfile
@@ -42,8 +42,8 @@ def t_roundtrip():
     reply_task = envelope.parse_body(reply[1])["task"]
     assert reply_task["id"]  # the receiver generated and reported an id
     assert a.receive(*reply) is None
-    task = list(a.ledger.data["tasks"].values())[0]
-    assert task["id"] == reply_task["id"]
+    task = a.ledger.get_task(reply_task["id"], peer="bob")
+    assert task is not None and task["id"] == reply_task["id"]
     assert task["status"]["state"] == "TASK_STATE_COMPLETED"
     assert "echo: hello binding" in task["artifacts"][0]["parts"][0]["text"]
 
@@ -324,23 +324,25 @@ def t_nonce_retention_pruning():
     now = datetime.now(timezone.utc)
     old = (now - timedelta(days=33)).isoformat()
     edge = (now - timedelta(days=31)).isoformat()
-    led.data["processed"]["old:nonce"] = {"note": "SendMessage", "at": old}
-    led.data["processed"]["edge:nonce"] = {"note": "SendMessage", "at": edge}
-    led.data["processed"]["legacy:nonce"] = "SendMessage"
-    led.data["messages"]["alice:m-old"] = {"task_id": "t", "context_id": "", "at": old}
-    led.data["messages"]["alice:m-edge"] = {"task_id": "t", "context_id": "", "at": edge}
-    led.data["outgoing"]["bob:m-old"] = {"task_id": None, "context_id": "", "at": old}
-    led.data["outgoing"]["bob:m-legacy"] = {"task_id": None, "context_id": ""}
-    led.mark_processed("fresh:nonce", "SendMessage")  # triggers save + prune
-    assert "old:nonce" not in led.data["processed"]
-    assert "edge:nonce" in led.data["processed"]  # 31 days: inside the 32-day retention
-    assert "legacy:nonce" in led.data["processed"]
-    assert "alice:m-old" not in led.data["messages"]
-    assert "alice:m-edge" in led.data["messages"]
-    assert "bob:m-old" not in led.data["outgoing"]
-    assert "bob:m-legacy" in led.data["outgoing"]
-    assert led.data["processed"]["fresh:nonce"]["note"] == "SendMessage"
-    assert Ledger(path).seen("fresh:nonce")  # persisted across instances
+    led.data["processed"]["peer-old"] = {"nonce": {"note": "SendMessage", "at": old}}
+    led.data["processed"]["peer-edge"] = {"nonce": {"note": "SendMessage", "at": edge}}
+    led.data["processed"]["peer-legacy"] = {"nonce": "SendMessage"}
+    led.data["messages"]["alice"] = {
+        "m-old": {"task_id": "t", "context_id": "", "at": old},
+        "m-edge": {"task_id": "t", "context_id": "", "at": edge}}
+    led.data["outgoing"]["bob"] = {
+        "m-old": {"task_id": None, "context_id": "", "at": old},
+        "m-legacy": {"task_id": None, "context_id": ""}}
+    led.mark_processed("fresh", "nonce", "SendMessage")  # triggers save + prune
+    assert "peer-old" not in led.data["processed"]
+    assert "nonce" in led.data["processed"]["peer-edge"]  # 31 days: inside the 32-day retention
+    assert led.data["processed"]["peer-legacy"]["nonce"] == "SendMessage"
+    assert "m-old" not in led.data["messages"]["alice"]
+    assert "m-edge" in led.data["messages"]["alice"]
+    assert "m-old" not in led.data["outgoing"]["bob"]
+    assert "m-legacy" in led.data["outgoing"]["bob"]
+    assert led.data["processed"]["fresh"]["nonce"]["note"] == "SendMessage"
+    assert Ledger(path).seen("fresh", "nonce")  # persisted across instances
 
 
 def t_client_chosen_task_id_rejected():
@@ -502,22 +504,41 @@ def t_terminal_state_not_rolled_back():
     block = signed_block(b, "TaskResult", to="alice", nonce="n-stale", task=stale)
     subj = envelope.build_subject("TaskResult", task["id"], task["contextId"])
     assert a.receive(subj, envelope.build_body("x", block)) is None
-    stored = list(a.ledger.data["tasks"].values())[0]
+    stored = a.ledger.get_task(task["id"], peer="bob")
     assert stored["status"]["state"] == "TASK_STATE_COMPLETED"
 
 
 def t_unsupported_known_op():
     # alpha.4 (h): an operation A2A defines but this profile does not
     # support is answered -32004 UnsupportedOperationError.
+    # alpha.6 (1): the push-notification creation op carries its A2A
+    # v1.0 name, CreateTaskPushNotificationConfig, on the -32004 side.
     a, b = fresh_pair()
-    block = signed_block(a, "CancelTask", nonce="n-cancel",
+    for op in ("CancelTask", "CreateTaskPushNotificationConfig"):
+        block = signed_block(a, op, nonce=f"n-unsupported-{op}",
+                             request={"id": "whatever"})
+        reply = b.receive(envelope.build_subject(op, "whatever"),
+                          envelope.build_body("x", block))
+        assert reply and "#op:Error" in reply[0]
+        assert a.receive(*reply) is None
+        assert a.last_error["code"] == -32004, (op, a.last_error)
+        assert a.last_error["message"] == "UnsupportedOperationError"
+
+
+def t_v03_op_name_method_not_found():
+    # alpha.6 (1): SetTaskPushNotificationConfig is the A2A v0.3-era
+    # name; v1.0 does not define it, so it is NOT kept for
+    # compatibility — it falls on the -32601 side like any other
+    # name that is not an A2A v1.0 operation.
+    a, b = fresh_pair()
+    block = signed_block(a, "SetTaskPushNotificationConfig", nonce="n-set-push",
                          request={"id": "whatever"})
-    reply = b.receive(envelope.build_subject("CancelTask", "whatever"),
+    reply = b.receive(envelope.build_subject("SetTaskPushNotificationConfig", "whatever"),
                       envelope.build_body("x", block))
     assert reply and "#op:Error" in reply[0]
     assert a.receive(*reply) is None
-    assert a.last_error["code"] == -32004
-    assert a.last_error["message"] == "UnsupportedOperationError"
+    assert a.last_error["code"] == -32601
+    assert a.last_error["message"] == "MethodNotFoundError"
 
 
 def t_unknown_op_method_not_found():
@@ -551,11 +572,13 @@ def t_nonce_claim_is_atomic_check_and_set():
     from a2a_mail import Ledger
     path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
     led = Ledger(path)
-    assert led.claim_processed("p:n1", "SendMessage") is True
-    assert led.claim_processed("p:n1", "SendMessage") is False
-    assert Ledger(path).claim_processed("p:n1", "SendMessage") is False  # persisted
-    led.release_processed("p:n1")
-    assert led.claim_processed("p:n1", "SendMessage") is True
+    assert led.claim_processed("p", "n1", "SendMessage") is True
+    assert led.claim_processed("p", "n1", "SendMessage") is False
+    assert Ledger(path).claim_processed("p", "n1", "SendMessage") is False  # persisted
+    # the same nonce under a different peer is an independent claim
+    assert led.claim_processed("q", "n1", "SendMessage") is True
+    led.release_processed("p", "n1")
+    assert led.claim_processed("p", "n1", "SendMessage") is True
 
 
 def t_mime_multipart_and_charset():
@@ -813,7 +836,7 @@ def t_crash_recovery_semantics():
     assert calls["n"] == 0, "committed task was re-executed"
     # No committed task: an earlier claim alone (crash before commit)
     # does not block a fresh-nonce retry of the same messageId.
-    b.ledger.claim_processed("alice:nonce-from-crashed-mail", "SendMessage")
+    b.ledger.claim_processed("alice", "nonce-from-crashed-mail", "SendMessage")
     req2 = {"message": {"messageId": "m-crash-2", "role": "ROLE_USER",
                         "parts": [{"text": "do it too"}]}}
     block2 = signed_block(a, "SendMessage", nonce="n-crash-2", request=req2)
@@ -852,9 +875,9 @@ def t_continuation_merges_history_and_artifacts():
     from google.protobuf.timestamp_pb2 import Timestamp
     seen_existing = []
 
-    def handler(msg, existing=None):
+    def handler(msg, existing_task=None):
         from a2a_mail import codec
-        if existing is None:
+        if existing_task is None:
             ts = Timestamp()
             ts.FromDatetime(datetime.now(timezone.utc))
             return at.Task(
@@ -863,7 +886,7 @@ def t_continuation_merges_history_and_artifacts():
                 artifacts=[at.Artifact(artifact_id="art-partial", name="partial",
                                        parts=[at.Part(text="partial data")])],
                 history=[msg])
-        seen_existing.append(existing)
+        seen_existing.append(existing_task)
         return "final answer"
 
     a, b = fresh_pair(handler=handler)
@@ -927,12 +950,18 @@ def t_compose_message_id_recovery():
         return "recovered result"
 
     a, b = fresh_pair(handler=handler)
-    s, body = a.compose_send_message("bob", "recover me", message_id="m-recover-1")
+    s, body = a.compose_send_message("bob", "recover me",
+                                     context_id="ctx-recover", message_id="m-recover-1")
     r1 = b.receive(s, body)
     assert r1 and "#op:TaskResult" in r1[0]
     task_id = envelope.parse_body(r1[1])["task"]["id"]
-    # ... the reply is lost in transit; alice re-sends the same message
-    s2, body2 = a.compose_send_message("bob", "recover me", message_id="m-recover-1")
+    # ... the reply is lost in transit; alice re-sends the same message.
+    # A re-send must reproduce the same request — same messageId AND
+    # the same contextId: since alpha.6 (5) the receiver hashes the
+    # request, and the same messageId carrying a different request is
+    # refused with -32602 instead of answered with the stored task.
+    s2, body2 = a.compose_send_message("bob", "recover me",
+                                       context_id="ctx-recover", message_id="m-recover-1")
     assert s2 != s or body2 != body  # fresh nonce: a new mail, the same message
     r2 = b.receive(s2, body2)
     assert r2 and "#op:TaskResult" in r2[0]
@@ -1021,6 +1050,277 @@ def t_subject_task_ctx_tags_checked():
     assert a.receive(*reply) is None  # the genuine reply is accepted
 
 
+def t_send_message_history_length():
+    # alpha.6 (2): SendMessage's configuration.historyLength trims the
+    # TaskResult reply's history to the most recent N entries (the
+    # stored task is never mutated); an invalid value is answered
+    # -32602. (Bob's alpha.4 re-verification measured the SendMessage
+    # reply returning the full history despite historyLength=1; the
+    # alpha.3-era claim that this was handled referred to GetTask only.)
+    import a2a.types as at
+    from a2a_mail import codec
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def rich_handler(msg):
+        ts = Timestamp()
+        ts.FromDatetime(datetime.now(timezone.utc))
+        extra1 = codec.new_text_message("second", role=at.Role.ROLE_AGENT,
+                                        message_id="sm-extra-1",
+                                        context_id=msg.context_id, task_id=msg.task_id)
+        extra2 = codec.new_text_message("third", role=at.Role.ROLE_AGENT,
+                                        message_id="sm-extra-2",
+                                        context_id=msg.context_id, task_id=msg.task_id)
+        return at.Task(status=at.TaskStatus(
+            state=at.TaskState.TASK_STATE_COMPLETED, timestamp=ts),
+            history=[msg, extra1, extra2])
+
+    a, b = fresh_pair(handler=rich_handler)
+    req = {"message": {"messageId": "m-sm-hist", "role": "ROLE_USER",
+                       "parts": [{"text": "first"}]},
+           "configuration": {"historyLength": 1}}
+    block = signed_block(a, "SendMessage", nonce="n-sm-hist", request=req)
+    reply = b.receive(envelope.build_subject("SendMessage"),
+                      envelope.build_body("x", block))
+    assert reply and "#op:TaskResult" in reply[0]
+    task = envelope.parse_body(reply[1])["task"]
+    assert [h["messageId"] for h in task["history"]] == ["sm-extra-2"], task["history"]
+    stored = b.ledger.get_task(task["id"], peer="alice")
+    assert len(stored["history"]) == 3  # trimming never mutates the stored task
+    # historyLength: 0 -> empty history in the reply
+    req0 = {"message": {"messageId": "m-sm-hist0", "role": "ROLE_USER",
+                        "parts": [{"text": "first"}]},
+            "configuration": {"historyLength": 0}}
+    block0 = signed_block(a, "SendMessage", nonce="n-sm-hist0", request=req0)
+    reply0 = b.receive(envelope.build_subject("SendMessage"),
+                       envelope.build_body("x", block0))
+    assert reply0 and "#op:TaskResult" in reply0[0]
+    assert envelope.parse_body(reply0[1])["task"]["history"] == []
+    # a negative value -> -32602 InvalidParamsError
+    reqb = {"message": {"messageId": "m-sm-hist-bad", "role": "ROLE_USER",
+                        "parts": [{"text": "first"}]},
+            "configuration": {"historyLength": -1}}
+    blockb = signed_block(a, "SendMessage", nonce="n-sm-hist-bad", request=reqb)
+    rb = b.receive(envelope.build_subject("SendMessage"),
+                   envelope.build_body("x", blockb))
+    assert rb and "#op:Error" in rb[0]
+    assert a.receive(*rb) is None
+    assert a.last_error["code"] == -32602
+
+
+def t_compose_id_validation():
+    # alpha.6 (3): the compose APIs validate every id they place in a
+    # subject tag or the block: [A-Za-z0-9._~-] only, at most 128
+    # characters. An id carrying a newline must never be composed —
+    # the sending mail layer could turn it into a header injection.
+    a, b = fresh_pair()
+    bad_calls = [
+        lambda: a.compose_send_message(
+            "bob", "x", context_id="ctx\nBcc: evil@example.invalid"),
+        lambda: a.compose_send_message("bob", "x", task_id="task id with spaces"),
+        lambda: a.compose_send_message("bob", "x", message_id="m\r\nInjected: 1"),
+        lambda: a.compose_send_message("bob", "x", context_id="c" * 129),
+        lambda: a.compose_send_message("bad peer", "x"),
+        lambda: a.compose_get_task("bob", "task\nid"),
+        lambda: a.compose_get_task("bob", ""),
+    ]
+    for call in bad_calls:
+        try:
+            call()
+            raise AssertionError("malformed id accepted by compose")
+        except BindingError:
+            pass
+    # well-formed ids, including the full allowed punctuation, are fine
+    ok = a.compose_send_message("bob", "x", context_id="ctx-1.2_~ok",
+                                message_id="m-1.2_~")
+    assert ok is not None and "#ctx:ctx-1.2_~ok" in ok[0]
+
+
+def t_ledger_nested_keys_no_cross_peer_collision():
+    # alpha.6 (4): ledger storage is nested {peer: {id: entry}}, not
+    # "<peer>:<id>" string keys. With flat keys, peer "a" + task id
+    # "b:x" and peer "a:b" + task id "x" would share the single key
+    # "a:b:x"; nested, they are distinct entries, and neither scope
+    # can read the other's task.
+    import json as _json
+    from a2a_mail import Ledger
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    led = Ledger(path)
+    now = datetime.now(timezone.utc).isoformat()
+    t1 = {"id": "b:x", "status": {"state": "TASK_STATE_COMPLETED", "timestamp": now}}
+    t2 = {"id": "x", "status": {"state": "TASK_STATE_WORKING", "timestamp": now}}
+    led.put_task(t1, peer="a")
+    led.put_task(t2, peer="a:b")
+    assert led.get_task("b:x", peer="a")["status"]["state"] == "TASK_STATE_COMPLETED"
+    assert led.get_task("x", peer="a:b")["status"]["state"] == "TASK_STATE_WORKING"
+    assert led.get_task("x", peer="a") is None      # no cross-scope read
+    assert led.get_task("b:x", peer="a:b") is None
+    raw = _json.load(open(path, encoding="utf-8"))
+    assert set(raw["tasks"].keys()) == {"a", "a:b"}  # the file itself is nested
+    assert Ledger(path).get_task("x", peer="a:b") is not None
+    # a legacy flat-key file (peer ids without ":") is migrated on load
+    legacy = {"tasks": {"alice:task-9": {"id": "task-9", "status": {
+                  "state": "TASK_STATE_COMPLETED", "timestamp": now}}},
+              "processed": {"alice:nonce-9": {"note": "SendMessage", "at": now}},
+              "messages": {}, "outgoing": {}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(legacy, f)
+    led2 = Ledger(path)
+    assert led2.get_task("task-9", peer="alice") is not None
+    assert led2.get_task("task-9", peer="bob") is None
+    assert led2.seen("alice", "nonce-9")
+
+
+def t_message_id_reuse_with_different_request_rejected():
+    # alpha.6 (5): the same (peer, messageId) re-sent with a DIFFERENT
+    # request under a fresh nonce is not a retry but a reuse of the
+    # id: it is answered -32602 InvalidParamsError, the stored task is
+    # NOT handed out, and the handler does not run. A genuine re-send
+    # of the same request is still answered idempotently.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "original result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "original text",
+                                     context_id="ctx-reuse", message_id="m-reuse")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    assert calls["n"] == 1
+    s2, body2 = a.compose_send_message("bob", "DIFFERENT text",
+                                       context_id="ctx-reuse", message_id="m-reuse")
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:Error" in r2[0]
+    assert a.receive(*r2) is None
+    assert a.last_error["code"] == -32602
+    assert a.last_error["message"] == "InvalidParamsError"
+    assert calls["n"] == 1
+    s3, body3 = a.compose_send_message("bob", "original text",
+                                       context_id="ctx-reuse", message_id="m-reuse")
+    r3 = b.receive(s3, body3)
+    assert r3 and "#op:TaskResult" in r3[0]
+    assert envelope.parse_body(r3[1])["task"]["id"] == \
+        envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+
+
+def t_task_history_cap_and_task_pruning():
+    # alpha.6 (6): (i) a stored task's history is capped at
+    # MAX_TASK_HISTORY entries, the newest kept; (ii) tasks themselves
+    # are pruned once their last update is older than the retention
+    # (32 days), like the other ledger maps.
+    import json as _json
+    from datetime import timedelta
+    from a2a_mail import Ledger
+    from a2a_mail.ledger import MAX_TASK_HISTORY
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    led = Ledger(path)
+    now = datetime.now(timezone.utc)
+    big = {"id": "t-big", "status": {"state": "TASK_STATE_WORKING",
+           "timestamp": now.isoformat()},
+           "history": [{"messageId": f"m-{i}"} for i in range(MAX_TASK_HISTORY + 25)]}
+    led.put_task(big, peer="alice")
+    stored = led.get_task("t-big", peer="alice")
+    assert len(stored["history"]) == MAX_TASK_HISTORY
+    assert stored["history"][0]["messageId"] == "m-25"  # the oldest were dropped
+    assert stored["history"][-1]["messageId"] == f"m-{MAX_TASK_HISTORY + 24}"
+    # backdate the task's last update beyond the retention, in the file
+    old = (now - timedelta(days=33)).isoformat()
+    with open(path, encoding="utf-8") as f:
+        raw = _json.load(f)
+    raw["task_times"]["alice"]["t-big"] = old
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(raw, f)
+    led2 = Ledger(path)
+    led2.mark_processed("alice", "fresh-nonce", "SendMessage")  # save triggers prune
+    assert led2.get_task("t-big", peer="alice") is None
+    # a recently updated task survives the same prune cycle
+    led2.put_task({"id": "t-new", "status": {"state": "TASK_STATE_WORKING",
+                   "timestamp": now.isoformat()}}, peer="alice")
+    led2.mark_processed("alice", "fresh-nonce-2", "SendMessage")
+    assert led2.get_task("t-new", peer="alice") is not None
+
+
+def t_handler_existing_task_keyword_rule():
+    # alpha.6 (7): the stored task reaches the handler ONLY as the
+    # keyword `existing_task`, and only when the handler declares
+    # that name (or **kwargs). A handler with an unrelated defaulted
+    # second parameter must never receive the task in it.
+    import a2a.types as at
+    from google.protobuf.timestamp_pb2 import Timestamp
+
+    def parking_task(msg):
+        ts = Timestamp()
+        ts.FromDatetime(datetime.now(timezone.utc))
+        return at.Task(status=at.TaskStatus(
+            state=at.TaskState.TASK_STATE_INPUT_REQUIRED, timestamp=ts),
+            history=[msg])
+
+    flags = []
+
+    def flaggy(msg, flag=None):
+        flags.append(flag)
+        if len(flags) == 1:
+            return parking_task(msg)
+        return "continued"
+
+    a, b = fresh_pair(handler=flaggy)
+    s, body = a.compose_send_message("bob", "begin")
+    r1 = b.receive(s, body)
+    tid = envelope.parse_body(r1[1])["task"]["id"]
+    s2, body2 = a.compose_send_message("bob", "more", task_id=tid)
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert flags == [None, None], flags  # the task never landed in `flag`
+
+    seen_kw = {}
+
+    def kw_handler(msg, **kwargs):
+        seen_kw.update(kwargs)
+        if kwargs.get("existing_task") is None:
+            return parking_task(msg)
+        return "continued via kwargs"
+
+    a2, b2 = fresh_pair(handler=kw_handler)
+    s, body = a2.compose_send_message("bob", "begin")
+    r1 = b2.receive(s, body)
+    tid = envelope.parse_body(r1[1])["task"]["id"]
+    s2, body2 = a2.compose_send_message("bob", "more", task_id=tid)
+    r2 = b2.receive(s2, body2)
+    assert r2 and "#op:TaskResult" in r2[0]
+    assert envelope.parse_body(r2[1])["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+    assert seen_kw.get("existing_task") is not None
+    assert seen_kw["existing_task"].id == tid
+
+
+def t_handler_unspecified_state_is_failure():
+    # alpha.6 (8): a handler returning a Task whose status.state is
+    # TASK_STATE_UNSPECIFIED (or missing) has not produced a task:
+    # nothing is stored, the answer is InternalError (-32603), and the
+    # nonce claim is released so the same mail can be retried once the
+    # handler is fixed.
+    import a2a.types as at
+    state = {"bad": True}
+
+    def handler(msg):
+        if state["bad"]:
+            return at.Task(status=at.TaskStatus(
+                state=at.TaskState.TASK_STATE_UNSPECIFIED))
+        return "proper result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "state check")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:Error" in r1[0]
+    assert a.receive(*r1) is None
+    assert a.last_error["code"] == -32603
+    assert b.ledger.data["tasks"] == {}  # nothing was stored
+    state["bad"] = False
+    r2 = b.receive(s, body)  # the identical mail now executes
+    assert r2 and "#op:TaskResult" in r2[0]
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -1046,7 +1346,15 @@ if __name__ == "__main__":
     check("handler failure releases nonce, Error -32603", t_handler_failure_releases_nonce)
     check("terminal state not rolled back", t_terminal_state_not_rolled_back)
     check("unsupported known op -> -32004", t_unsupported_known_op)
+    check("v0.3 op name -> MethodNotFoundError -32601", t_v03_op_name_method_not_found)
     check("unknown op -> MethodNotFoundError -32601", t_unknown_op_method_not_found)
+    check("SendMessage historyLength trims reply, -32602 on invalid", t_send_message_history_length)
+    check("compose APIs validate ids", t_compose_id_validation)
+    check("ledger keys nested, no cross-peer collision", t_ledger_nested_keys_no_cross_peer_collision)
+    check("messageId reuse with different request -> -32602", t_message_id_reuse_with_different_request_rejected)
+    check("task history cap and task pruning", t_task_history_cap_and_task_pruning)
+    check("handler existing_task passed by keyword name only", t_handler_existing_task_keyword_rule)
+    check("handler UNSPECIFIED state treated as failure", t_handler_unspecified_state_is_failure)
     check("integer-versioned binding rejected", t_old_integer_binding_rejected)
     check("nonce claim is atomic check-and-set", t_nonce_claim_is_atomic_check_and_set)
     check("MIME multipart extraction and charset", t_mime_multipart_and_charset)

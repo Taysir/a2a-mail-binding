@@ -4,22 +4,32 @@ Also holds the processed-nonce set used for replay protection and the
 message-id index used for SendMessage idempotency.
 
 Storage is one JSON file. Robustness properties:
-- Tasks are keyed by "<peer-agent-id>:<taskId>", so two peers can never
-  overwrite or read each other's tasks; GetTask only ever looks inside
-  the requesting peer's scope. The peer argument is REQUIRED: there is
-  no unscoped key and no unscoped fallback.
+- Every per-peer map is NESTED: tasks, processed nonces, the message
+  index and the outgoing record are stored as {peer: {id: entry}}, so
+  no key is ever a string concatenation of peer and id. A peer id or
+  task/message id containing ":" therefore cannot collide with another
+  peer's scope or escape its own: two peers can never overwrite or
+  read each other's tasks, and GetTask only ever looks inside the
+  requesting peer's scope. The peer argument is REQUIRED: there is no
+  unscoped lookup and no unscoped fallback. (Ledger files written by
+  earlier iterations, which used flat "<peer>:<id>" keys, are migrated
+  to the nested layout on load.)
 - Task updates are monotonic: a stored task's status never moves
   backwards. An update whose status.timestamp is older than the stored
   one is dropped, and a task that has reached a terminal state
   (COMPLETED / FAILED / CANCELED / REJECTED) is never overwritten by a
   different or non-terminal state.
-- Processed-nonce entries, message-index entries and outgoing records
-  all carry a timestamp and are pruned on save once older than
-  RETENTION_DAYS. The retention (32 days) deliberately covers the
-  sentAt freshness span (30 days into the past plus 1 day of tolerated
-  future skew), so a nonce can never be pruned while a mail carrying
-  it could still pass the freshness check. Legacy plain-string entries
-  (0.1.0-alpha.1) have no timestamp and are kept.
+- A stored task's history is capped at MAX_TASK_HISTORY entries: when
+  a task is stored, only its most recent entries are kept and the
+  oldest are dropped. The cap bounds ledger growth for tasks that are
+  continued many times.
+- Processed-nonce entries, message-index entries, outgoing records
+  and TASKS all carry a timestamp and are pruned on save once older
+  than RETENTION_DAYS (a task's clock is its last update). The
+  retention (32 days) deliberately covers the sentAt freshness span
+  (30 days into the past plus 1 day of tolerated future skew), so a
+  nonce can never be pruned while a mail carrying it could still pass
+  the freshness check. Legacy entries without a timestamp are kept.
 - The nonce check-and-set is a single locked operation
   (claim_processed), so two concurrent receivers cannot both pass the
   replay check for the same nonce. A claim can be released
@@ -30,6 +40,7 @@ Storage is one JSON file. Robustness properties:
   + rename + directory fsync, so concurrent writers and power loss do
   not silently corrupt or roll back the ledger.
 """
+import copy
 import fcntl
 import json
 import os
@@ -37,6 +48,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 RETENTION_DAYS = 32
+MAX_TASK_HISTORY = 200  # stored history entries kept per task (newest)
 TERMINAL_STATES = {
     "TASK_STATE_COMPLETED",
     "TASK_STATE_FAILED",
@@ -62,10 +74,15 @@ def _parse_ts(value):
     return ts
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 class Ledger:
     def __init__(self, path: str):
         self.path = path
-        self.data = {"tasks": {}, "processed": {}, "messages": {}, "outgoing": {}}
+        self.data = {"tasks": {}, "task_times": {}, "processed": {},
+                     "messages": {}, "outgoing": {}}
         with self._locked():
             self._refresh()
 
@@ -84,9 +101,43 @@ class Ledger:
             with open(self.path, encoding="utf-8") as f:
                 self.data = json.load(f)
             self.data.setdefault("tasks", {})
+            self.data.setdefault("task_times", {})
             self.data.setdefault("processed", {})
             self.data.setdefault("messages", {})
             self.data.setdefault("outgoing", {})
+            self._migrate_flat_keys()
+
+    def _migrate_flat_keys(self):
+        """Move legacy flat "<peer>:<id>" entries into the nested
+        {peer: {id: entry}} layout. A value that itself looks like a
+        stored entry (a task object, or a record carrying note/at or
+        task_id/at fields) under a key containing ":" is a legacy flat
+        entry; nested peer maps do not match that shape. The split is
+        at the FIRST ":", which recovers the layout written by earlier
+        iterations (their peer ids contained no ":")."""
+        tasks = self.data["tasks"]
+        for key, value in list(tasks.items()):
+            if isinstance(value, dict) and ("id" in value or "status" in value) \
+                    and ":" in key:
+                peer, _, task_id = key.partition(":")
+                tasks.setdefault(peer, {})[task_id] = value
+                del tasks[key]
+        for name in ("messages", "outgoing"):
+            mapping = self.data[name]
+            for key, value in list(mapping.items()):
+                if isinstance(value, dict) \
+                        and ("task_id" in value or "at" in value) and ":" in key:
+                    peer, _, entry_id = key.partition(":")
+                    mapping.setdefault(peer, {})[entry_id] = value
+                    del mapping[key]
+        processed = self.data["processed"]
+        for key, value in list(processed.items()):
+            looks_like_entry = isinstance(value, str) or (
+                isinstance(value, dict) and ("note" in value or "at" in value))
+            if looks_like_entry and ":" in key:
+                peer, _, nonce = key.partition(":")
+                processed.setdefault(peer, {})[nonce] = value
+                del processed[key]
 
     def _save(self):
         """Persist. Caller must hold the lock."""
@@ -106,7 +157,22 @@ class Ledger:
     def _prune(self):
         cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
         for name in ("processed", "messages", "outgoing"):
-            self._prune_map(self.data[name], cutoff)
+            mapping = self.data[name]
+            for peer in list(mapping):
+                self._prune_map(mapping[peer], cutoff)
+                if not mapping[peer]:
+                    del mapping[peer]
+        times = self.data["task_times"]
+        tasks = self.data["tasks"]
+        for peer in list(times):
+            for task_id, at in list(times[peer].items()):
+                ts = _parse_ts(at)
+                if ts is not None and ts < cutoff:
+                    del times[peer][task_id]
+                    if peer in tasks:
+                        tasks[peer].pop(task_id, None)
+            if not times[peer]:
+                del times[peer]
 
     @staticmethod
     def _prune_map(mapping, cutoff):
@@ -114,35 +180,38 @@ class Ledger:
             at = entry.get("at") if isinstance(entry, dict) else None
             if not at:
                 continue  # legacy entry without timestamp: kept
-            try:
-                ts = datetime.fromisoformat(at)
-            except ValueError:
-                continue
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts < cutoff:
+            ts = _parse_ts(at)
+            if ts is not None and ts < cutoff:
                 del mapping[key]
 
     # tasks, scoped per peer (peer is REQUIRED: no unscoped keys)
     @staticmethod
-    def _task_key(task_id: str, peer: str) -> str:
+    def _check_peer(peer: str):
         if not isinstance(peer, str) or not peer:
             raise ValueError("a non-empty peer agent id is required")
-        return f"{peer}:{task_id}"
 
     def put_task(self, task_json: dict, peer: str) -> dict:
         """Store a task, honouring status monotonicity, and return the
         authoritative stored task (which may be the previous version
-        when the update is stale or would leave a terminal state)."""
+        when the update is stale or would leave a terminal state).
+        The stored copy's history is capped at MAX_TASK_HISTORY
+        entries, newest kept."""
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            key = self._task_key(task_json["id"], peer)
-            existing = self.data["tasks"].get(key)
+            scope = self.data["tasks"].setdefault(peer, {})
+            existing = scope.get(task_json["id"])
             if existing is not None and not self._update_allowed(existing, task_json):
                 return existing
-            self.data["tasks"][key] = task_json
+            stored = task_json
+            history = stored.get("history")
+            if isinstance(history, list) and len(history) > MAX_TASK_HISTORY:
+                stored = copy.deepcopy(stored)
+                stored["history"] = history[-MAX_TASK_HISTORY:]
+            scope[stored["id"]] = stored
+            self.data["task_times"].setdefault(peer, {})[stored["id"]] = _now_iso()
             self._save()
-            return task_json
+            return stored
 
     @staticmethod
     def _update_allowed(existing: dict, incoming: dict) -> bool:
@@ -157,9 +226,11 @@ class Ledger:
         return True
 
     def get_task(self, task_id: str, peer: str):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            return self.data["tasks"].get(self._task_key(task_id, peer))
+            task = self.data["tasks"].get(peer, {}).get(task_id)
+            return copy.deepcopy(task) if task is not None else None
 
     def find_task_by_message(self, peer: str, message_id: str):
         """Find a stored task in this peer's scope whose history carries
@@ -167,98 +238,115 @@ class Ledger:
         SendMessage idempotency: if a task was committed but the
         message index was not (the process died in between), the task
         itself is still found and re-answered, never re-executed."""
-        prefix = self._task_key("", peer)
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            for key, task in self.data["tasks"].items():
-                if not key.startswith(prefix):
-                    continue
+            for task in self.data["tasks"].get(peer, {}).values():
                 history = task.get("history") or []
                 if any(isinstance(h, dict) and h.get("messageId") == message_id
                        for h in history):
-                    return task
+                    return copy.deepcopy(task)
             return None
 
-    # SendMessage idempotency: "<from-agent>:<messageId>" -> task ref
+    # SendMessage idempotency: (peer, messageId) -> task ref. The entry
+    # also carries the hash of the request that produced it, so a
+    # re-send of the same messageId with a DIFFERENT request can be
+    # told apart from a genuine retry (SPEC Section 8.1).
     def get_message(self, peer: str, message_id: str):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            entry = self.data["messages"].get(f"{peer}:{message_id}")
+            entry = self.data["messages"].get(peer, {}).get(message_id)
             return dict(entry) if entry else None
 
-    def record_message(self, peer: str, message_id: str, task_id: str, context_id: str = ""):
+    def record_message(self, peer: str, message_id: str, task_id: str,
+                       context_id: str = "", request_hash: str = None):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            self.data["messages"][f"{peer}:{message_id}"] = {
+            entry = {
                 "task_id": task_id,
                 "context_id": context_id,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": _now_iso(),
             }
+            if request_hash is not None:
+                entry["request_hash"] = request_hash
+            self.data["messages"].setdefault(peer, {})[message_id] = entry
             self._save()
 
-    # Outgoing SendMessage record: "<peer-agent>:<messageId>" for every
-    # request THIS agent sent. It is what makes an incoming TaskResult
+    # Outgoing SendMessage record: (peer, messageId) for every request
+    # THIS agent sent. It is what makes an incoming TaskResult
     # acceptable: a result is only taken in when it answers a request
     # recorded here (or names a task already held in that peer's scope).
     def record_outgoing(self, peer: str, message_id: str, context_id: str = "",
                         task_id: str = None):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            self.data["outgoing"][f"{peer}:{message_id}"] = {
+            self.data["outgoing"].setdefault(peer, {})[message_id] = {
                 "task_id": task_id,
                 "context_id": context_id,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": _now_iso(),
             }
             self._save()
 
     def get_outgoing(self, peer: str, message_id: str):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            entry = self.data["outgoing"].get(f"{peer}:{message_id}")
+            entry = self.data["outgoing"].get(peer, {}).get(message_id)
             return dict(entry) if entry else None
 
     def set_outgoing_task(self, peer: str, message_id: str, task_id: str):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            entry = self.data["outgoing"].get(f"{peer}:{message_id}")
+            entry = self.data["outgoing"].get(peer, {}).get(message_id)
             if entry is not None:
                 entry["task_id"] = task_id
                 self._save()
 
-    # replay protection: key is "<from-agent>:<nonce>"
-    def seen(self, key: str) -> bool:
+    # replay protection: processed nonces, scoped per sender peer
+    def seen(self, peer: str, nonce: str) -> bool:
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            return key in self.data["processed"]
+            return nonce in self.data["processed"].get(peer, {})
 
-    def mark_processed(self, key: str, note: str = ""):
+    def mark_processed(self, peer: str, nonce: str, note: str = ""):
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            self.data["processed"][key] = {
+            self.data["processed"].setdefault(peer, {})[nonce] = {
                 "note": note,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": _now_iso(),
             }
             self._save()
 
-    def claim_processed(self, key: str, note: str = "") -> bool:
+    def claim_processed(self, peer: str, nonce: str, note: str = "") -> bool:
         """Atomic check-and-set under one lock: True when this caller
-        claimed the key, False when it was already processed."""
+        claimed the (peer, nonce) pair, False when it was already
+        processed."""
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            if key in self.data["processed"]:
+            scope = self.data["processed"].setdefault(peer, {})
+            if nonce in scope:
                 return False
-            self.data["processed"][key] = {
+            scope[nonce] = {
                 "note": note,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": _now_iso(),
             }
             self._save()
             return True
 
-    def release_processed(self, key: str):
+    def release_processed(self, peer: str, nonce: str):
         """Undo a claim (used when processing failed before any effect,
         so a retry of the same mail is not silently ignored)."""
+        self._check_peer(peer)
         with self._locked():
             self._refresh()
-            if key in self.data["processed"]:
-                del self.data["processed"][key]
+            scope = self.data["processed"].get(peer, {})
+            if nonce in scope:
+                del scope[nonce]
                 self._save()

@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.4 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.5 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 Body:
     <human-readable summary, free text>
 
@@ -19,11 +19,14 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.4"
-# The profile identifier is a NAME in URN form, not a locator: it does
-# not resolve, and it does not change between profile versions (the
-# version travels in its own field). See SPEC Sections 4 and 12.
-BINDING_URI = "urn:a2a-mail:binding"
+PROFILE_VERSION = "0.1.0-alpha.5"
+# The profile identifier is a NAME in tag URI form (RFC 4151), not a
+# locator: it does not resolve, and it does not change between profile
+# versions (the version travels in its own field). A tag URI needs no
+# IANA registration — the earlier "urn:a2a-mail:binding" relied on an
+# unregistered URN namespace, which is why it was replaced. See SPEC
+# Sections 4 and 12.
+BINDING_URI = "tag:example.com,2026:a2a-mail-binding"
 SUBJECT_TAG = f"v{PROFILE_VERSION}"
 BLOCK_BEGIN = "---A2A-JSON---"
 BLOCK_END = "---END A2A---"

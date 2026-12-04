@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.4 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.5 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.4",
+    "version": "0.1.0-alpha.5",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.4",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.5",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -42,12 +42,30 @@ A2A v1.0 semantics honoured here:
   that peer's scope; anything else is ignored without state change.
 - A continuation SendMessage against a task in a terminal state is
   answered with UnsupportedOperationError (-32004); the handler does
-  not run. Against a live task, the handler receives the stored task
-  as its second argument (when it declares one), and the resulting
-  task inherits the stored history and artifacts: histories are
-  concatenated without duplicating a messageId, artifacts are
-  appended (an artifact re-sent under an existing artifactId replaces
-  it), and the status is the returned task's.
+  not run. Against a live task, a handler that declares a parameter
+  named `existing_task` (or **kwargs) receives the stored task under
+  that keyword, and the resulting task inherits the stored history
+  and artifacts: histories are concatenated without duplicating a
+  messageId, artifacts are appended (an artifact re-sent under an
+  existing artifactId replaces it), and the status is the returned
+  task's.
+- SendMessage honours configuration.historyLength exactly like
+  GetTask: the TaskResult reply's history is trimmed to the most
+  recent N entries (the stored task is never mutated), and an invalid
+  value is answered InvalidParamsError (-32602).
+- Idempotency is on (sender, messageId) AND the request itself: the
+  receiver records a hash of the request, and a re-send of the same
+  messageId carrying a DIFFERENT request is answered
+  InvalidParamsError (-32602), never the stored task.
+- A handler result whose status.state is missing or
+  TASK_STATE_UNSPECIFIED is not a valid task: it is treated exactly
+  like a handler failure (nonce claim released, InternalError
+  -32603 answered, nothing stored).
+- The compose APIs validate every id they place in a subject tag or
+  the block (peer id, messageId, taskId, contextId): only
+  [A-Za-z0-9._~-], at most 128 characters. A violating id raises
+  BindingError and no mail is composed — an unchecked id could
+  otherwise smuggle a newline into a mail header.
 - Operations A2A defines but this profile does not support
   (CancelTask, ListTasks, SubscribeToTask, ...) are answered with
   UnsupportedOperationError (-32004) once the mail is fully verified;
@@ -77,7 +95,9 @@ returns a Task in TASK_STATE_FAILED instead of raising; that result is
 committed like any other and a re-send does not re-execute it.
 """
 import copy
+import hashlib
 import inspect
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from email import policy
@@ -104,7 +124,7 @@ UNSUPPORTED_KNOWN_OPS = (
     "CancelTask",
     "ListTasks",
     "SubscribeToTask",
-    "SetTaskPushNotificationConfig",
+    "CreateTaskPushNotificationConfig",
     "GetTaskPushNotificationConfig",
     "ListTaskPushNotificationConfigs",
     "DeleteTaskPushNotificationConfig",
@@ -125,6 +145,28 @@ ERR_INTERNAL = -32603              # InternalError
 
 MAX_SAFE_INTEGER = 2**53 - 1  # largest integer every JSON consumer
 # (JavaScript included) represents exactly; see SPEC Section 5.
+
+# Sender-side id hygiene (SPEC Section 3.1): every id a compose API
+# places in a subject tag or in the block must match this pattern and
+# length cap. The set deliberately excludes whitespace and controls:
+# an id carrying a newline could otherwise be smuggled into a mail
+# header by the sending transport (header injection).
+_ID_PATTERN = re.compile(r"^[A-Za-z0-9._~-]+$")
+MAX_ID_LENGTH = 128
+
+
+def _validate_id(value, field: str):
+    """Raise BindingError unless `value` is a well-formed id for
+    `field`. Returns the value unchanged."""
+    if not isinstance(value, str) or not value:
+        raise BindingError(f"{field} must be a non-empty string id")
+    if len(value) > MAX_ID_LENGTH:
+        raise BindingError(
+            f"{field} exceeds the {MAX_ID_LENGTH}-character id limit")
+    if not _ID_PATTERN.match(value):
+        raise BindingError(
+            f"{field} contains characters outside [A-Za-z0-9._~-]: {value!r}")
+    return value
 
 
 def _check_integer_range(value, path="$"):
@@ -188,6 +230,24 @@ def _merge_continuation(existing: dict, new: dict) -> dict:
     return merged
 
 
+def _is_valid_history_length(value) -> bool:
+    """historyLength (GetTask, and SendMessage's configuration) must
+    be a non-negative integer; booleans are not integers here."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _trim_history(task_json, history_length):
+    """The task JSON to REPLY with: a copy whose history is limited to
+    its most recent `history_length` entries, when a length was given
+    (A2A semantics: a reply never carries more history than asked).
+    The stored task is never mutated by trimming."""
+    if history_length is None or not isinstance(task_json.get("history"), list):
+        return task_json
+    trimmed = copy.deepcopy(task_json)
+    trimmed["history"] = trimmed["history"][-history_length:] if history_length else []
+    return trimmed
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -206,8 +266,9 @@ def _parse_sent_at(value) -> datetime:
 
 def echo_handler(message: t.Message, existing_task: t.Task = None) -> str:
     """Default skill: completes the task, echoing the received text.
-    The second argument is the stored task on a continuation (None for
-    a new task); handlers that do not need it may omit the parameter."""
+    The `existing_task` keyword is the stored task on a continuation
+    (None for a new task); handlers that do not need it may omit the
+    parameter entirely."""
     return f"echo: {codec.message_text(message)}"
 
 
@@ -270,11 +331,24 @@ class MailAgent:
         message — e.g. when the TaskResult reply was lost: the
         receiver's (sender, messageId) idempotency then answers with
         the stored task instead of executing the message again, which
-        is the sender-side half of crash/loss recovery (SPEC 8.1)."""
-        ctx = context_id or str(uuid.uuid4())
+        is the sender-side half of crash/loss recovery (SPEC 8.1).
+        A re-send must reproduce the same request — pin the same
+        context_id as well: the receiver hashes the request, and the
+        same messageId carrying a different request is refused with
+        InvalidParamsError (-32602), not answered with the stored
+        task (SPEC 8.1).
+
+        Every id placed in the subject or the block (peer, message,
+        task, context) is validated first (Section 3.1 of the module
+        docstring): a malformed id raises BindingError and no mail is
+        composed."""
+        _validate_id(peer_id, "peer id")
+        ctx = _validate_id(context_id or str(uuid.uuid4()), "contextId")
+        if task_id:
+            _validate_id(task_id, "taskId")
         msg = codec.new_text_message(
             text, role=t.Role.ROLE_USER,
-            message_id=message_id or str(uuid.uuid4()),
+            message_id=_validate_id(message_id or str(uuid.uuid4()), "messageId"),
             context_id=ctx, task_id=task_id or "")
         req = t.SendMessageRequest(message=msg)
         block = self._block("SendMessage", "request", codec.send_request_to_json(req),
@@ -298,6 +372,8 @@ class MailAgent:
 
     def compose_get_task(self, peer_id, task_id, seal=False,
                          in_reply_to=None, references=None, history_length=None):
+        _validate_id(peer_id, "peer id")
+        _validate_id(task_id, "taskId")
         request = {"id": task_id}
         if history_length is not None:
             request["historyLength"] = history_length
@@ -428,15 +504,13 @@ class MailAgent:
                 f"subject op tag {tags['op']!r} does not match block op {op!r} "
                 f"(sealed: {was_sealed})")
 
-        dedupe_key = f"{sender}:{nonce}"
-
         if op not in SUPPORTED_OPS:
             # Fully verified but not an operation this profile performs
             # (never answer unverified mail). An operation A2A defines
             # but the profile does not support is answered
             # UnsupportedOperationError; a name A2A does not define at
             # all is answered MethodNotFoundError (SPEC Section 8.5).
-            if not self.ledger.claim_processed(dedupe_key, op):
+            if not self.ledger.claim_processed(sender, nonce, op):
                 return None
             task_tag = tags["task"] if tags["task"] != "-" else ""
             if op in UNSUPPORTED_KNOWN_OPS:
@@ -484,7 +558,7 @@ class MailAgent:
                              ctx=task_block.get("contextId"))
 
         # Atomic check-and-set: a duplicate delivery or replay ends here.
-        if not self.ledger.claim_processed(dedupe_key, op):
+        if not self.ledger.claim_processed(sender, nonce, op):
             return None
 
         if op == "SendMessage":
@@ -492,7 +566,7 @@ class MailAgent:
             # binding is always non-blocking and every answer is a
             # separate mail, so the option has no applicability and
             # never causes a rejection (SPEC Section 8.5).
-            return self._on_send_message(block, req, dedupe_key, message_id, was_sealed)
+            return self._on_send_message(block, req, nonce, message_id, was_sealed)
         if op == "GetTask":
             return self._on_get_task(block, message_id, was_sealed)
         if op == "TaskResult":
@@ -540,12 +614,37 @@ class MailAgent:
                 return True
         return False
 
-    def _on_send_message(self, block, req, dedupe_key, message_id=None, was_sealed=False):
+    def _on_send_message(self, block, req, nonce, message_id=None, was_sealed=False):
         sender = block["from"]
         msg = req.message
 
+        # configuration.historyLength follows exactly the GetTask
+        # rules (SPEC Sections 8.1, 8.2): when present it must be a
+        # non-negative integer, and it trims the history of the task
+        # this call replies with — the stored task is never mutated.
+        raw_config = block["request"].get("configuration")
+        history_length = raw_config.get("historyLength") \
+            if isinstance(raw_config, dict) else None
+        if history_length is not None and not _is_valid_history_length(history_length):
+            return self._error_reply(ERR_INVALID_PARAMS, "InvalidParamsError",
+                                     to=sender, task_id=msg.task_id,
+                                     context_id=msg.context_id,
+                                     in_reply_to=message_id, seal=was_sealed)
+
         # Idempotency: this (sender, messageId) was already executed.
+        # The index entry carries the hash of the request that produced
+        # it: a re-send of the same messageId with a DIFFERENT request
+        # is not a retry but a reuse of the id, and is refused with
+        # InvalidParamsError instead of being answered with a task it
+        # never asked for (SPEC Section 8.1).
+        request_hash = hashlib.sha256(_canonical(block["request"])).hexdigest()
         seen = self.ledger.get_message(sender, msg.message_id)
+        if seen is not None and seen.get("request_hash") is not None \
+                and seen["request_hash"] != request_hash:
+            return self._error_reply(ERR_INVALID_PARAMS, "InvalidParamsError",
+                                     to=sender, task_id=msg.task_id,
+                                     context_id=msg.context_id,
+                                     in_reply_to=message_id, seal=was_sealed)
         stored = None
         if seen is not None:
             stored = self.ledger.get_task(seen["task_id"], peer=sender)
@@ -558,10 +657,12 @@ class MailAgent:
             stored = self.ledger.find_task_by_message(sender, msg.message_id)
             if stored is not None:
                 self.ledger.record_message(sender, msg.message_id, stored["id"],
-                                            stored.get("contextId", ""))
+                                            stored.get("contextId", ""),
+                                            request_hash=request_hash)
         if stored is not None:
             summary = f"A2A TaskResult from {self.agent_id}: task {stored['id']} (duplicate delivery)."
-            return self._reply("TaskResult", "task", stored, to=sender,
+            return self._reply("TaskResult", "task", _trim_history(stored, history_length),
+                               to=sender,
                                task_id=stored["id"],
                                context_id=stored.get("contextId", ""),
                                summary=summary, in_reply_to=message_id,
@@ -602,35 +703,42 @@ class MailAgent:
         except Exception:
             # Nothing took effect: release the nonce claim so the sender
             # can retry this very mail, and report an internal error.
-            self.ledger.release_processed(dedupe_key)
+            self.ledger.release_processed(sender, nonce)
             return self._error_reply(ERR_INTERNAL, "InternalError",
                                      to=sender, task_id=task_id, context_id=ctx,
                                      in_reply_to=message_id, seal=was_sealed)
         stored = self.ledger.put_task(task_json, peer=sender)
         self.ledger.record_message(sender, msg.message_id, stored["id"],
-                                   stored.get("contextId", ""))
+                                   stored.get("contextId", ""),
+                                   request_hash=request_hash)
         state = stored.get("status", {}).get("state", "")
         summary = f"A2A TaskResult from {self.agent_id}: task {stored['id']} state {state}."
-        return self._reply("TaskResult", "task", stored, to=sender,
+        return self._reply("TaskResult", "task", _trim_history(stored, history_length),
+                           to=sender,
                            task_id=stored["id"], context_id=stored.get("contextId", ""),
                            summary=summary, in_reply_to=message_id, seal=was_sealed)
 
     def _invoke_handler(self, msg, existing_task):
-        """Call the skill handler. A handler that declares a second
-        positional parameter receives the stored task (an a2a.types
-        .Task) on a continuation, or None for a new task; a
-        one-parameter handler is called with the message alone."""
+        """Call the skill handler. The stored task of a continuation
+        (an a2a.types.Task, or None for a new task) is offered ONLY
+        under the keyword `existing_task`, and only when the handler
+        declares a parameter of that name (or **kwargs); any other
+        handler is called with the message alone. The rule is by NAME,
+        never by parameter count: a handler like
+        `lambda m, flag=None` is called with the message alone and its
+        `flag` keeps its default — the task can never land in an
+        unrelated parameter by accident (SPEC Section 8.1)."""
+        wants_existing = False
         try:
-            params = list(inspect.signature(self.handler).parameters.values())
+            params = inspect.signature(self.handler).parameters.values()
+            wants_existing = any(
+                p.name == "existing_task"
+                or p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in params)
         except (TypeError, ValueError):
-            params = []
-        takes_existing = any(
-            p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or sum(
-            1 for p in params
-            if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
-                          inspect.Parameter.POSITIONAL_OR_KEYWORD)) >= 2
-        if takes_existing:
-            return self.handler(msg, existing_task)
+            wants_existing = False
+        if wants_existing:
+            return self.handler(msg, existing_task=existing_task)
         return self.handler(msg)
 
     @staticmethod
@@ -657,15 +765,23 @@ class MailAgent:
             task_json = codec.task_to_json(task)
         if existing is not None:
             task_json = _merge_continuation(existing, task_json)
+        # A handler result is only a task if it carries a real state:
+        # a missing state or TASK_STATE_UNSPECIFIED would park the
+        # task in a limbo that is neither live nor terminal, so it is
+        # treated exactly like a handler failure (the caller releases
+        # the nonce claim and answers InternalError; nothing is
+        # stored). See SPEC Section 8.1.
+        state = (task_json.get("status") or {}).get("state")
+        if not state or state == "TASK_STATE_UNSPECIFIED":
+            raise BindingError(
+                "handler returned a Task without a valid status.state "
+                "(missing or TASK_STATE_UNSPECIFIED)")
         return task_json
 
     def _on_get_task(self, block, message_id=None, was_sealed=False):
         task_id = block["request"]["id"]
         history_length = block["request"].get("historyLength")
-        if history_length is not None and (
-                isinstance(history_length, bool)
-                or not isinstance(history_length, int)
-                or history_length < 0):
+        if history_length is not None and not _is_valid_history_length(history_length):
             return self._error_reply(ERR_INVALID_PARAMS, "InvalidParamsError",
                                      to=block["from"], task_id=task_id,
                                      in_reply_to=message_id, seal=was_sealed)
@@ -674,11 +790,9 @@ class MailAgent:
             return self._error_reply(ERR_TASK_NOT_FOUND, "TaskNotFoundError",
                                      to=block["from"], task_id=task_id,
                                      in_reply_to=message_id, seal=was_sealed)
-        if history_length is not None and isinstance(task.get("history"), list):
-            # A2A semantics: only the most recent N history entries are
-            # returned. The stored task is never mutated by a query.
-            task = copy.deepcopy(task)
-            task["history"] = task["history"][-history_length:] if history_length else []
+        # A2A semantics: only the most recent N history entries are
+        # returned. The stored task is never mutated by a query.
+        task = _trim_history(task, history_length)
         summary = f"A2A TaskResult from {self.agent_id}: task {task_id}."
         return self._reply("TaskResult", "task", task, to=block["from"], task_id=task_id,
                            context_id=task.get("contextId", ""), summary=summary,

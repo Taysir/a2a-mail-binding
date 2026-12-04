@@ -1,27 +1,28 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.4 #op:SendMessage #task:- #ctx:vec-ctx-5
+Subject: #a2a:v0.1.0-alpha.5 #op:SendMessage #task:- #ctx:vec-ctx-5
 Message-ID: <vector-05@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
 MIME-Version: 1.0
 
+A2A SendMessage from alice (context vec-ctx-5).
 old dialect
 
 ---A2A-JSON---
 {
-  "binding": "urn:a2a-mail:binding",
-  "version": "0.1.0-alpha.4",
+  "binding": "tag:example.com,2026:a2a-mail-binding",
+  "version": "0.1.0-alpha.5",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
-  "sentAt": "2026-12-03T23:26:44.431604+00:00",
-  "nonce": "vector-05",
+  "nonce": "vector-05-nonce",
+  "sentAt": "2026-12-04T00:00:00+00:00",
   "request": {
     "message": {
-      "messageId": "vec-m5",
-      "contextId": "vec-ctx-5",
+      "messageId": "vector-05-msg",
       "role": "ROLE_USER",
+      "contextId": "vec-ctx-5",
       "parts": [
         {
           "kind": "text",
@@ -30,7 +31,7 @@ old dialect
       ]
     }
   },
-  "sig": "TuvIXny+PAbXo06CI3AFQn+FyEuXShTa/5S022KWcAvXLmXHMLP4zfbSjaQA5ttoy1o=
-aYLIYNU/YLqceYZk/CA=3D=3D"
+  "sig": "IZwVM8vu687RTvGvikTke7Zbpxv/PkrbveKEZua3sP7e88rW1vjd8d8sNA+9WYv4GaF=
+JGjFCIYV/LrT+GeY0AQ=3D=3D"
 }
 ---END A2A---
