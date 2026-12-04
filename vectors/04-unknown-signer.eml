@@ -1,6 +1,6 @@
 From: mallory@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.9 #op:SendMessage #task:-
+Subject: #a2a:v0.1.0-alpha.10 #op:SendMessage #task:-
  #ctx:13fa0032-a423-4dbe-ab7a-40cbf3e49863
 Message-ID: <vector-04@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
@@ -14,12 +14,12 @@ trust me
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "op": "SendMessage",
   "from": "mallory",
   "to": "bob",
-  "nonce": "f505c5f2-7dca-41f1-9a05-8684db1db985",
-  "sentAt": "2026-12-04T09:42:41.103922+00:00",
+  "nonce": "cbfe2bb3-5194-45ed-80fb-b816ea082beb",
+  "sentAt": "2026-12-04T10:08:57.473950+00:00",
   "request": {
     "message": {
       "messageId": "329790d9-fbdc-4cb1-86ec-c0f40d51d199",
@@ -32,7 +32,7 @@ trust me
       ]
     }
   },
-  "sig": "m25r6sWNfaW+bfsaBGtqW5vG+O/IS1PwuOfpuFCWY7XrnN36wKJULshPwqRFcqaswZT=
-ewnZFdw6h/RgjU5+ZCg=3D=3D"
+  "sig": "QqoCq8Zi16jeLkspbEfAfrYGQYL6KRC3t2XB/gDHHcRbxqlDoUkRDeYDyRJKDzKMgzn=
+6lfqoJ2mEBLbyMsr4Cw=3D=3D"
 }
 ---END A2A---

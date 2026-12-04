@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.9 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.10 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -26,7 +26,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.9 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.10 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -37,7 +37,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -82,7 +82,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.9", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.10", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -124,12 +124,20 @@ also answered sealed.
   message is rejected with -32602). The index also records a
   fingerprint (hash) of only the content that defines the message
   (messageId / taskId / role / parts, with role and parts in their
-  codec-normalized form); if a different message arrives with the
-  same messageId, it is rejected with -32602 rather than answered
-  idempotently (a difference in contextId, configuration, or metadata
-  is treated as a re-send of the same message; the uniqueness of a
-  messageId is the sender's obligation, and the receiver does not
-  police it beyond comparing the content). It also keeps a record of the (destination peer,
+  codec-normalized form); if the fingerprint matches, the reply is
+  idempotent. If the fingerprint differs, the message is not rejected
+  at once but falls back to the history cross-check (the same check
+  as the recovery path): the fingerprint is a fast check, the task
+  history is the authority on content, and if the history matches,
+  the saved result is returned and the fingerprint is rewritten in
+  the current form (self-healing — a fingerprint recorded under an
+  old projection is repaired this way after a version upgrade). Only
+  when the history does not match either is the message treated as a
+  different message with the same messageId and rejected with -32602
+  rather than answered idempotently (a difference in contextId,
+  configuration, or metadata is treated as a re-send of the same
+  message; the uniqueness of a messageId is the sender's obligation,
+  and the receiver does not police it beyond comparing the content). It also keeps a record of the (destination peer,
   messageId) of each SendMessage sent, used to decide whether a
   TaskResult is accepted. The retention is 32 days (long enough to
   cover the 31-day freshness window) and records are pruned on save;
@@ -175,8 +183,8 @@ also answered sealed.
 
 ## Verification
 
-- `tests/run_tests.py` — all 69 items pass (2026-12-04, after the
-  0.1.0-alpha.9 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 71 items pass (2026-12-04, after the
+  0.1.0-alpha.10 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -239,7 +247,13 @@ also answered sealed.
   written numerically (the fingerprint's role is also normalized),
   and a re-send of the same content differing only in contextId
   returning the saved result on both paths (contextId is excluded
-  from the fingerprint)
+  from the fingerprint), a re-send of the same content against an
+  index still holding an old-projection fingerprint being accepted
+  via the history cross-check with the fingerprint self-healing into
+  the current form (a second re-send then matches by fingerprint
+  directly), and a re-send with different content against an
+  old-projection entry staying at -32602 with its fingerprint not
+  rewritten
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
 - `demo.py` — two agents, Alice and Bob, exchange real `.eml` messages
@@ -260,6 +274,29 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.10 (2026-12-04, resolving Bob's remaining item from the previous version's re-verification)
+
+- What happens when a fingerprint does not match was changed. Until
+  now, a disagreement between the index's fingerprint and a re-send's
+  fingerprint meant an immediate -32602, so after the version upgrade
+  in 0.1.0-alpha.9 — whose projection changed — a message recorded
+  under the old projection (which included the contextId and the raw
+  spelling of the role) got -32602 every time even when its content
+  was the same, and this continued until the index entry was pruned
+  32 days later (it also disagreed with SPEC §12's description of
+  "only on the first attempt"). The fingerprint was repositioned in
+  SPEC §8.1 as a fast checking means, with the task history as the
+  authority on content, and a mismatch now falls back to the same
+  history cross-check as the recovery path (a comparison of the
+  normalized role and parts). If the history matches, the saved
+  result is returned and the saved fingerprint is rewritten in the
+  current form (self-healing; later re-sends then match by
+  fingerprint directly). If the history does not match either, it
+  stays at -32602 as before, and a fingerprint is never rewritten
+  from an unverified match. SPEC §8.1 also now states that the
+  contextId included in the reply to a re-send is the saved task's,
+  and can differ from the contextId the re-send specified
 
 ## Changes in 0.1.0-alpha.9 (2026-12-04, resolving Bob's remaining 2 items from the previous version's re-verification)
 
@@ -287,7 +324,14 @@ venv/bin/pip install .
   single mail). Migration note: fingerprints of versions before
   0.1.0-alpha.9 were computed including the contextId, so re-sending
   an old message just after the version upgrade can get -32602 on
-  the first attempt (there is no special-casing in the code)
+  the first attempt — as it turned out in 0.1.0-alpha.9, the
+  fingerprints computed including the contextId do not match the
+  current fingerprint, so at that point re-sending an old message
+  after the upgrade got -32602 every time (the initial expectation
+  was "only on the first attempt", but the re-verification of
+  0.1.0-alpha.9 showed it was every time). This was resolved in
+  0.1.0-alpha.10 by adding the self-healing fallback (see the
+  changes in 0.1.0-alpha.10)
 
 ## Changes in 0.1.0-alpha.8 (2026-12-04, resolving Bob's remaining 2 items from the previous version's re-verification)
 
@@ -594,7 +638,7 @@ References can be specified, and a handler can return a complete Task
   implementation (`.eml` inputs plus a manifest of expected outcomes).
   Every case can be re-verified with `vectors/verify_vectors.py`
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.9, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.10, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.9 #op:Sealed #task:-
+Subject: #a2a:v0.1.0-alpha.10 #op:Sealed #task:-
  #ctx:77777777-8888-4999-8aaa-bbbbbbbbbbbb
 Message-ID: <vector-07@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
@@ -15,17 +15,17 @@ hown here]
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.9",
-  "sealed": "S/BNdYJMuty28Sa2tjoFUOyRPjLUMHGLA9BhqsRF0FQTGazi66mv7/AluU656Wbu=
-BSTIznvXVIxzG0T9xjgZqRrerG/TEPqgxbgnY4JSOAueSDh4k6H4KSpNUhe4wY33UCwnbFBon8AL/=
-8E14tyhRIDQDQVeZrQ3hS8jDL3USpsEGdHUe9ry/d54lINm91KqLwAmWx+NbwfYJmBlEhnn7QnMuE=
-i+staPTluKoF9eKa0PDkHCnBPaAtWKALf4kc9sjBocIGjSOBoMsAjEnV9R/BA7lZEd7t2miRWVsL+=
-YxGuA/cDKQzU6yCGj8MgdouJy3hK3idVimgl0XEnHS1v7al/MqQKN7MwG0/YhaIx4/E2MEhefHbsj=
-ds2QLvFEhycZT8xj9O8juJXBaTJELlGTW+rT/LBTQQb002WkJTb9d9Q8B2X0ZbtWpcAyeLLioh40n=
-I/w/gkxPqZDCHPeJawPaX2meZhix2VLqzL3Hu21WLlpT6uY4RDwkHaFrYFeSz07rWmej9U0Px8Htf=
-Dzs6LwlrYxbIIS7dB/KfoYNvF35uN7UJQ+SqJQMnejkG+CIW0u6J4HTnDtY7FYsuED7FXUeN4HdLr=
-zlH+/cVaYiJieDcfz6ej64U2o7GK+R1hORSvN5zOmgrueZYv/sn5KOkpMwvoTbIhZALETy2tM5GpA=
-6tIIaWdjBFNgM/8NhQz7+SAvz53yOD3V15TmdMkZGoqJyICGQ2Fs2DX9frGj5O6Ifdg6U/8yXn1DM=
-EMb1COjYL5zaSw=3D"
+  "version": "0.1.0-alpha.10",
+  "sealed": "UYRUjEbZJNNsBOfrM7x/sieo4WDrd2Zq70dqqVMlCX9D85rgUexQdxAIOQj7dma7=
+4GWJ8ppASk9uJBvdHn2hVj6wImQGDmFBIEITll5oPxqXAOh5NhbuXL/DkNV/7c+mzEH5ehrXtmx60=
+RWZCmeXigjVV8B+l8aGZRspucoq81w1pskU/aUEmLK8iprF86Q+TR3EeNDghRPXRX8vQlyMt1uSKH=
+herXjZq65kOlp4BK6mo80JEpJxnHkLTfPFBwqHOPxgFJejhH1boZL80KUi5b6perOPEF+aTPHCflp=
+gQg7pxM+A55cyqvqlSiGH3aF6FLO5FvhLRcZ7l/VWQKtnoclqVdW6hSQoJq/9Jfu4s0+OKkISPcdN=
+BPF3ZMbF0DeHc4RUp4rYRbSzmWcBUzUAfnElPvp9L67cuN1kQ8+BB1hd8Or4ZD2X+VX1Aqd9WT4Cw=
+FM2g6nRsaknIef2cveDASCbpML731pPvg/cCFlEQMdsZ7YmBUdOosqDL36bFHwtqLbiDdyKFFyc6R=
+Tm9I9VfHmh48UinAafqBjkn40LoXKJWAX4hLavoh/JPtWyN98teJou9i5Jg1pu8RaFe6rMDkuslrZ=
+s8DiotsUSQgcmcpide1SFExQcsLwG9vzXbbY2q89JIEEXvEziQngO0MDx+IqWP45p359tHbQLY6+k=
+XjGWzPeT1zJgq4RYUxZz+LPIpD5D8fvnWdqPRBU/HPdF1srvuWP1XtQpaFVZHpGARsI6mP2n5Ysbk=
+0i2RU6XXjUC93zk"
 }
 ---END A2A---

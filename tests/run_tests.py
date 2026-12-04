@@ -1,4 +1,5 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.9. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.10. Run with the venv python."""
+import hashlib
 import os
 import sys
 import tempfile
@@ -6,8 +7,10 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import a2a_mail.binding as binding_mod
 from a2a_mail import MailAgent, Ledger, crypto, envelope
-from a2a_mail.binding import BINDING_URI, PROFILE_VERSION
+from a2a_mail.binding import (BINDING_URI, PROFILE_VERSION, _canonical,
+                              _normalized_parts, _request_fingerprint)
 from a2a_mail.codec import BindingError
 from demo import make_agent, wire
 
@@ -1979,6 +1982,142 @@ def t_crash_recovery_with_different_context_id():
         "the recovery did not rebuild the index"
 
 
+def _legacy_fingerprint(request):
+    """The idempotency fingerprint as 0.1.0-alpha.8 and earlier
+    computed it: the projection still carried the contextId and the
+    role's RAW spelling (the parts were already codec-normalized).
+    Used to plant pre-upgrade index entries."""
+    message = request.get("message") or {}
+    projection = {
+        "messageId": message.get("messageId", ""),
+        "contextId": message.get("contextId", ""),
+        "taskId": message.get("taskId", ""),
+        "role": message.get("role", ""),
+        "parts": _normalized_parts(message.get("parts")),
+    }
+    return hashlib.sha256(_canonical(projection)).hexdigest()
+
+
+def t_legacy_fingerprint_entry_heals_on_resend():
+    # 0.1.0-alpha.10: an index entry whose fingerprint was recorded
+    # under the pre-alpha.4 projection (which covered the contextId
+    # and the role's raw spelling) never matches a fingerprint
+    # computed now. Under alpha.4 EVERY re-send of such a message
+    # was refused -32602 until the entry aged out (32 days) — the
+    # alpha.4 SPEC note said only the first re-send would be, and
+    # Bob's 0.1.0-alpha.9 re-verification found the stronger
+    # behaviour. Now a fingerprint mismatch falls back to the
+    # history cross-check (the fingerprint is the fast check, the
+    # committed task's history is the record): content the history
+    # confirms is answered with the stored task, and the stored
+    # fingerprint is rewritten in the current form, so the NEXT
+    # re-send matches on the fast path — proven here by counting
+    # cross-check calls during the second re-send.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "legacy result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "heal me",
+                                     context_id="ctx-heal", message_id="m-heal")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    entry = b.ledger.get_message("alice", "m-heal")
+    assert entry is not None and entry.get("request_hash")
+    # Plant the pre-upgrade fingerprint, as an alpha.3 receiver
+    # would have recorded it for this very message.
+    legacy_hash = _legacy_fingerprint(envelope.parse_body(body)["request"])
+    assert legacy_hash != entry["request_hash"], \
+        "test setup: the two projections must disagree on this message"
+    b.ledger.record_message("alice", "m-heal", task_id,
+                            entry.get("context_id", ""),
+                            request_hash=legacy_hash)
+    assert b.ledger.get_message("alice", "m-heal")["request_hash"] == legacy_hash
+
+    cross_checks = {"n": 0}
+    original = binding_mod._history_entry_matches
+
+    def counting(task_json, request):
+        cross_checks["n"] += 1
+        return original(task_json, request)
+
+    binding_mod._history_entry_matches = counting
+    try:
+        # First re-send after the "upgrade": answered with the
+        # stored task via the history cross-check, handler not
+        # re-run, fingerprint rewritten in the current form.
+        s2, body2 = a.compose_send_message("bob", "heal me",
+                                           context_id="ctx-heal",
+                                           message_id="m-heal")
+        r2 = b.receive(s2, body2)
+        assert r2 and "#op:TaskResult" in r2[0], r2
+        assert envelope.parse_body(r2[1])["task"]["id"] == task_id
+        assert calls["n"] == 1, "healed re-send re-executed the handler"
+        assert cross_checks["n"] >= 1, "the fallback cross-check did not run"
+        healed = b.ledger.get_message("alice", "m-heal")
+        assert healed["request_hash"] == \
+            _request_fingerprint(envelope.parse_body(body2)["request"]), \
+            "the stored fingerprint was not rewritten in the current form"
+        assert healed["request_hash"] != legacy_hash
+        # Second re-send: the fingerprint now matches directly, so
+        # the fast path answers and the cross-check never runs.
+        cross_checks["n"] = 0
+        s3, body3 = a.compose_send_message("bob", "heal me",
+                                           context_id="ctx-heal",
+                                           message_id="m-heal")
+        r3 = b.receive(s3, body3)
+        assert r3 and "#op:TaskResult" in r3[0], r3
+        assert envelope.parse_body(r3[1])["task"]["id"] == task_id
+        assert calls["n"] == 1
+        assert cross_checks["n"] == 0, \
+            "the second re-send needed the cross-check — the entry did not heal"
+    finally:
+        binding_mod._history_entry_matches = original
+
+
+def t_legacy_fingerprint_entry_with_different_content_still_rejected():
+    # 0.1.0-alpha.10, the other half of the fallback rule: a legacy
+    # fingerprint entry does NOT open the door to a different
+    # message. A re-send whose parts differ fails the history
+    # cross-check as well and stays -32602; the handler does not
+    # run, and the stored fingerprint is left untouched — nothing
+    # is healed from an unverified match.
+    calls = {"n": 0}
+
+    def handler(msg):
+        calls["n"] += 1
+        return "original result"
+
+    a, b = fresh_pair(handler=handler)
+    s, body = a.compose_send_message("bob", "original text",
+                                     context_id="ctx-legacy2",
+                                     message_id="m-legacy2")
+    r1 = b.receive(s, body)
+    assert r1 and "#op:TaskResult" in r1[0]
+    task_id = envelope.parse_body(r1[1])["task"]["id"]
+    assert calls["n"] == 1
+    entry = b.ledger.get_message("alice", "m-legacy2")
+    legacy_hash = _legacy_fingerprint(envelope.parse_body(body)["request"])
+    b.ledger.record_message("alice", "m-legacy2", task_id,
+                            entry.get("context_id", ""),
+                            request_hash=legacy_hash)
+    s2, body2 = a.compose_send_message("bob", "DIFFERENT text",
+                                       context_id="ctx-legacy2",
+                                       message_id="m-legacy2")
+    r2 = b.receive(s2, body2)
+    assert r2 and "#op:Error" in r2[0], r2
+    assert a.receive(*r2) is None
+    assert a.last_error["code"] == -32602
+    assert a.last_error["message"] == "InvalidParamsError"
+    assert calls["n"] == 1, "different content was executed"
+    assert b.ledger.get_message("alice", "m-legacy2")["request_hash"] == \
+        legacy_hash, "an unverified re-send rewrote the stored fingerprint"
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2049,5 +2188,7 @@ if __name__ == "__main__":
     check("crash recovery accepts a numeric role spelling", t_crash_recovery_accepts_numeric_role_spelling)
     check("re-send with a different contextId is the same request", t_resend_with_different_context_id_is_same_request)
     check("crash recovery with a different contextId answers the stored task", t_crash_recovery_with_different_context_id)
+    check("legacy fingerprint entry heals on re-send via history cross-check", t_legacy_fingerprint_entry_heals_on_resend)
+    check("legacy fingerprint entry with different content stays -32602", t_legacy_fingerprint_entry_with_different_content_still_rejected)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.9 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.10 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.9",
+    "version": "0.1.0-alpha.10",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.9",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.10",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's human-readable
 summary NEVER contains payload plaintext, and a reply to a sealed
@@ -70,7 +70,16 @@ A2A v1.0 semantics honoured here:
   changes them is still the same request. Keeping a messageId
   unique is the sender's obligation under A2A; a re-send of the
   same messageId carrying a DIFFERENT message is answered
-  InvalidParamsError (-32602), never the stored task.
+  InvalidParamsError (-32602), never the stored task. The
+  fingerprint is the fast path only: when it disagrees with a
+  re-send, the committed task's history — the record of what the
+  message actually was — has the final word, under the same
+  cross-check as crash recovery. A fingerprint recorded under an
+  older projection (0.1.0-alpha.8 and earlier covered the
+  contextId and the role's raw spelling) is rewritten in the
+  current form on the first re-send whose content the history
+  confirms, so the entry heals itself instead of refusing every
+  re-send until it ages out (0.1.0-alpha.10).
 - A handler result whose status.state is missing or
   TASK_STATE_UNSPECIFIED is not a valid task: it is treated exactly
   like a handler failure (nonce claim released, InternalError
@@ -265,7 +274,14 @@ def _request_fingerprint(request: dict) -> str:
     which has never compared it, and policing it defends only
     against a sender reusing its own messageIds — which A2A makes
     the sender's obligation, not the receiver's; Bob's
-    0.1.0-alpha.8 re-verification, item 2.)"""
+    0.1.0-alpha.8 re-verification, item 2.)
+
+    The fingerprint is the fast check, not the final word: a stored
+    fingerprint that disagrees with a re-send may have been computed
+    under an older projection of this function, so `_on_send_message`
+    falls back to the history cross-check and, on a content match,
+    rewrites the stored fingerprint in the current form
+    (0.1.0-alpha.10)."""
     message = request.get("message") or {}
     projection = {
         "messageId": message.get("messageId", ""),
@@ -827,25 +843,60 @@ class MailAgent:
 
         # Idempotency: this (sender, messageId) was already executed.
         # The index entry carries the fingerprint of the message that
-        # produced it: a re-send of the same messageId with a
-        # DIFFERENT message is not a retry but a reuse of the id, and
-        # is refused with InvalidParamsError instead of being answered
-        # with a task it never asked for (SPEC Section 8.1). The
-        # fingerprint covers the message-defining content only, so a
-        # re-send differing merely in contextId, configuration or
-        # metadata still counts as the same message.
+        # produced it. A fingerprint MATCH settles the question on
+        # the fast path: the re-send is the same message. A MISMATCH
+        # does not settle it the other way — the fingerprint is only
+        # the fast check, and what the message actually was is
+        # recorded in the committed task's history, so a mismatch
+        # falls back to the same history cross-check the
+        # crash-recovery path below applies (SPEC Sections 8.1, 9):
+        # - the history content matches: the re-send IS the recorded
+        #   message (typically the fingerprint was written under an
+        #   older projection — 0.1.0-alpha.8 and earlier covered the
+        #   contextId and the role's raw spelling, so their
+        #   fingerprints never match this version's). Answer with
+        #   the stored task and rewrite the fingerprint in the
+        #   current form: the entry heals itself, and later re-sends
+        #   take the fast path again (0.1.0-alpha.10; under alpha.4
+        #   every such re-send was refused -32602 until the entry
+        #   aged out — Bob's 0.1.0-alpha.9 re-verification).
+        # - the history content differs (or no task carries the
+        #   messageId): the re-send is a reuse of the id with a
+        #   DIFFERENT message — refused with InvalidParamsError,
+        #   never answered with a task it never asked for, and no
+        #   index entry is written from the unverified match.
+        # Either way the handler does not run, and the fallback sits
+        # inside this same dispatch — under the nonce claim taken in
+        # receive() — so it opens no double-execution window.
         request_hash = _request_fingerprint(block["request"])
         seen = self.ledger.get_message(sender, msg.message_id)
-        if seen is not None and seen.get("request_hash") is not None \
-                and seen["request_hash"] != request_hash:
-            return self._error_reply(ERR_INVALID_PARAMS, "InvalidParamsError",
-                                     to=sender, task_id=msg.task_id,
-                                     context_id=msg.context_id,
-                                     in_reply_to=message_id, seal=was_sealed)
+        fingerprint_mismatch = seen is not None \
+            and seen.get("request_hash") is not None \
+            and seen["request_hash"] != request_hash
         stored = None
         if seen is not None:
             stored = self.ledger.get_task(seen["task_id"], peer=sender)
-        if stored is None:
+        if fingerprint_mismatch:
+            healed = None
+            if stored is not None \
+                    and _history_entry_matches(stored, block["request"]):
+                healed = stored
+            else:
+                found = self.ledger.find_task_by_message(sender, msg.message_id)
+                if found is not None \
+                        and (stored is None or found["id"] != stored["id"]) \
+                        and _history_entry_matches(found, block["request"]):
+                    healed = found
+            if healed is None:
+                return self._error_reply(ERR_INVALID_PARAMS, "InvalidParamsError",
+                                         to=sender, task_id=msg.task_id,
+                                         context_id=msg.context_id,
+                                         in_reply_to=message_id, seal=was_sealed)
+            stored = healed
+            self.ledger.record_message(sender, msg.message_id, stored["id"],
+                                       stored.get("contextId", ""),
+                                       request_hash=request_hash)
+        elif stored is None:
             # Crash recovery: the task may have been committed while
             # the message index was not (the process died between the
             # two writes). The committed task itself is the record:

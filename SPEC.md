@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.9 — Specification
+# a2a-mail binding 0.1.0-alpha.10 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.9` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.10` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,7 +33,7 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.9**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.10**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
 A2A binding. The profile identifier carried in messages is a tag URI
 (RFC 4151) — a name, not a locator; it does not resolve (Section 4). The text of this
@@ -80,10 +80,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.9 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.10 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.9` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.10` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -111,8 +111,8 @@ The subject carries routing tags. A sender MUST produce exactly:
 
 Tags are separated by single spaces in sender output. A receiver extracts
 tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
-subject; if the `a2a` tag is not exactly `v0.1.0-alpha.9`, the mail is
-not an a2a-mail/0.1.0-alpha.9 message and MUST NOT be processed
+subject; if the `a2a` tag is not exactly `v0.1.0-alpha.10`, the mail is
+not an a2a-mail/0.1.0-alpha.10 message and MUST NOT be processed
 further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -201,7 +201,7 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.9"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
+| `version` | string | REQUIRED | The profile version: exactly `"0.1.0-alpha.10"` for this version of the specification (Section 12). A receiver MUST reject a block whose `version` it does not recognise. |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -231,7 +231,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -320,8 +320,8 @@ execute anything, do not record a task, and **do not send any reply**
 (Section 8.4). Rejected mail is ordinary mail, never a task.
 
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
-   `a2a` tag is not `v0.1.0-alpha.9`, this is not an
-   a2a-mail/0.1.0-alpha.9 message: stop.
+   `a2a` tag is not `v0.1.0-alpha.10`, this is not an
+   a2a-mail/0.1.0-alpha.10 message: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
    (Section 3.2) with the strict parsing rules of Section 5
@@ -330,14 +330,14 @@ execute anything, do not record a task, and **do not send any reply**
    block MUST be a JSON object, else reject.
 3. **Unsealing.** If the block contains a `sealed` field: the block's
    `binding` MUST be the profile identifier and its `version` MUST be
-   `"0.1.0-alpha.9"` (else reject); decrypt `sealed` with the receiver's
+   `"0.1.0-alpha.10"` (else reject); decrypt `sealed` with the receiver's
    own box private key (Section 10). If decryption fails: reject.
    Parse the plaintext as strict JSON (Section 5; it MUST be an
    object), continue with it as the block, and remember that the
    mail arrived sealed (steps 11 and Section 10 depend on it).
 4. **Binding id and version.** `block.binding` MUST be exactly the
    profile identifier of Section 4 and `block.version` MUST be exactly
-   `"0.1.0-alpha.9"`, else reject.
+   `"0.1.0-alpha.10"`, else reject.
 5. **Operation.** `block.op` MUST be a non-empty string, else reject.
    Whether the operation is *supported* is decided at dispatch
    (step 13): a fully verified mail naming an operation A2A defines
@@ -497,22 +497,45 @@ A `messageId` is, by A2A's definition, a unique identifier created
 by the sender: keeping it unique to one message is the **sender's**
 obligation, and this profile does not make the receiver police a
 sender's reuse of its own ids beyond comparing content. A
-re-delivery whose `messageId` matches a recorded message but whose
-fingerprint differs is **not** a retry: the receiver MUST NOT
-answer it with the stored task and MUST NOT execute it; it replies
-`Error` with `InvalidParamsError` (Section 8.3). A re-delivery
-whose fingerprint matches IS a retry and is answered with the
-stored task — even if its `contextId` differs from the recorded
-message's. That last case is a sender reusing a `messageId` across
-conversations, in breach of the obligation above; its defined
-outcome under this profile is that the original message's result
-is returned, and the receiver does not detect or reject it. (A
-sender recovering a lost `TaskResult` therefore re-sends the same
-message under a fresh nonce; it MAY restate the `contextId`, the
-configuration or the metadata differently — none of them is part
-of the message's identity.) An index entry
-recorded before the fingerprint existed, carrying none, is answered
-under the previous behaviour.
+re-delivery whose fingerprint matches IS a retry and is answered
+with the stored task — even if its `contextId` differs from the
+recorded message's. That last case is a sender reusing a `messageId`
+across conversations, in breach of the obligation above; its
+defined outcome under this profile is that the original message's
+result is returned, and the receiver does not detect or reject it.
+(A sender recovering a lost `TaskResult` therefore re-sends the
+same message under a fresh nonce; it MAY restate the `contextId`,
+the configuration or the metadata differently — none of them is
+part of the message's identity.) The `TaskResult` answering a
+re-send is built from the stored task, so the `contextId` it
+carries is the stored task's — which need not be the `contextId`
+the re-send itself stated.
+
+A re-delivery whose fingerprint DIFFERS from the recorded one is
+not thereby proven to be a different message. The fingerprint is a
+fast check, not the record: what the message actually was is
+recorded in the committed task's history, and the history has the
+final word. A differing fingerprint has two possible causes — a
+genuine reuse of the `messageId` with a different message, or a
+fingerprint recorded under an older projection of this section
+(the projection changed in 0.1.0-alpha.9: fingerprints recorded
+before it covered the `contextId` and the role's raw spelling, so
+they never match one computed under the current projection,
+however faithful the re-send). On a mismatch the receiver MUST
+therefore apply the history cross-check of Section 9 — to the
+stored task the index entry names, or, when that task is gone, to
+the task the history search of Section 9 finds. If the history
+entry carrying the `messageId` carries the same message content
+as the re-send, the re-delivery IS a retry: the receiver answers
+with the stored task and MUST rewrite the stored fingerprint in
+the current form, so later re-sends match on the fast path again
+(self-healing). Only when the history ALSO disagrees — or no task
+carrying the `messageId` can be found at all — is the re-delivery
+a reuse: the receiver MUST NOT answer it with a stored task and
+MUST NOT execute it; it replies `Error` with
+`InvalidParamsError` (Section 8.3). An index entry recorded
+before the fingerprint existed, carrying none, is answered under
+the previous behaviour.
 
 **historyLength.** `SendMessageRequest.configuration.historyLength`
 has exactly the semantics and rules of `GetTask`'s parameter
@@ -827,7 +850,12 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
     not, the find proves nothing about this message — the re-send is
     a reuse of the `messageId` with a different message and is
     answered `InvalidParamsError` as in Section 8.1, and the receiver
-    MUST NOT write an index entry from the unverified match.
+    MUST NOT write an index entry from the unverified match. The
+    same cross-check is also the final arbiter when an index entry
+    EXISTS but its fingerprint disagrees with the re-send
+    (Section 8.1): the fingerprint is a fast check, the history is
+    the record, and a confirmed match rewrites the stored
+    fingerprint in the current form.
   - If no task was committed, the re-send executes the message (for
     the first time, as far as the ledger is concerned).
   In other words, the claim makes each mail at-most-once, the
@@ -879,7 +907,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.9", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.10", "sealed": "<base64>"}
   ```
 
 - The subject `op` tag is `Sealed`; the `task` and `ctx` tags still
@@ -922,7 +950,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.9**.
+  The current version is **0.1.0-alpha.10**.
 - A receiver MUST reject any block whose `binding` or `version` value
   it does not recognise (Section 7, step 4). There is no negotiation.
 - **Pre-release stages.** While the version is **0.x**, the suffix
@@ -1139,10 +1167,35 @@ TEST ONLY keys).
   recorded by 0.1.0-alpha.8 and earlier were computed over a
   projection that included the `contextId` (and the role's raw
   spelling), so they never match a fingerprint computed under this
-  version — the first re-send of a message recorded before the
-  upgrade is answered -32602 even if its content is unchanged. No
-  special handling is provided for this; the sender recovers by
-  sending a new message.
+  version. As this version was first written, EVERY re-send of
+  such a message was answered -32602 until the index entry aged
+  out — an early form of this note said only the first re-send
+  would be refused, and the 0.1.0-alpha.9 re-verification found
+  the stronger behaviour. 0.1.0-alpha.10 supersedes it with the
+  self-healing fallback; see the next entry.
+  Changes in 0.1.0-alpha.10 relative to 0.1.0-alpha.9, from the
+  0.1.0-alpha.9 re-verification review — the migration behaviour
+  above did not match the note that described it: a message
+  recorded before the fingerprint projection changed was refused
+  -32602 on every re-send, not just the first, because the stored
+  fingerprint could never match again. Section 8.1 now positions
+  the fingerprint explicitly as the fast check and the committed
+  task's history as the record of what the message was: when a
+  re-send's fingerprint differs from the stored one, the receiver
+  falls back to the history cross-check of Section 9, and on a
+  content match it answers with the stored task and rewrites the
+  stored fingerprint in the current form. The migration story for
+  pre-alpha.4 index entries is therefore: on the first re-send
+  after the upgrade, the entry is verified against the committed
+  task's history and its fingerprint is updated to the current
+  form — the entry heals itself, later re-sends match on the fast
+  path, and no re-send of an unchanged message is refused. Only a
+  re-send whose content the history ALSO rejects (or that no
+  stored task carries) is answered -32602, exactly as a genuine
+  reuse of the messageId always was. Section 8.1 also states
+  explicitly that the `TaskResult` answering a re-send carries
+  the stored task's `contextId`, which need not be the
+  `contextId` the re-send itself stated.
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.
