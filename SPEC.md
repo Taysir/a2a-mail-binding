@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.12 — Specification
+# a2a-mail binding 0.1.0-alpha.13 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.12` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.13` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,7 +33,7 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.12**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.13**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
 A2A binding. This version is an **alpha** in the sense of
 Section 12: the specification is not yet frozen, and the wire
@@ -86,10 +86,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.13 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.12` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.13` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -120,7 +120,7 @@ tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
 subject; if the `a2a` tag does not carry a version *compatible* with
 the receiver's own under the rule of Section 12 (while either side
 is a pre-release — as this beta is — that means exactly
-`v0.1.0-alpha.12`), the mail is not an a2a-mail message of a
+`v0.1.0-alpha.13`), the mail is not an a2a-mail message of a
 compatible version and MUST NOT be processed further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -222,7 +222,7 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.12"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
+| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.13"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -252,7 +252,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -343,7 +343,7 @@ execute anything, do not record a task, and **do not send any reply**
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
    `a2a` tag does not carry a version compatible with the
    receiver's own (Section 12) — for this beta, exactly
-   `v0.1.0-alpha.12` — this is not an a2a-mail message of a
+   `v0.1.0-alpha.13` — this is not an a2a-mail message of a
    compatible version: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
@@ -946,33 +946,41 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   fresh-nonce re-send. A handler whose effects live outside the
   ledger (an external side effect performed before the task commit)
   is outside this guarantee, as in any at-least-once system.
-- The reference implementation stores all of this in one JSON document
-  whose per-peer maps are nested by peer
-  (`{"tasks": {"<peer>": {"<taskId>": ...}}, "processed": {"<peer>":
-  {"<nonce>": ...}}, "messages": {...}, "outgoing": {...}}`, plus a
-  parallel map of task update times for the retention rule). The
-  document carries a **format stamp**; a ledger file written by an
-  earlier iteration — which keyed entries by the flat string
-  `"<peer>:<id>"` and carries no stamp — is migrated to the nested
-  layout **exactly once**, on the first load that finds the stamp
-  absent, and the stamp is written as part of that same save (a
-  stamped file is authoritative as-is, even if a key in it happens
-  to contain `":"`). A file that already uses the nested layout is
-  not a legacy file even while it carries no stamp: the nested
-  iterations also carry the task-update-times map, which the flat
-  layout never had, so a stamp-less file WITH that map is recognised
-  as nested and only the stamp is written for it. (Detecting legacy
-  entries by shape alone misread such a file: for a peer id
-  containing `":"` whose message index held an entry under the id
-  `at`, the nested map itself looked like a legacy entry and the
-  migration corrupted the index on first load.) Tasks that arrive through the migration, and
-  any stored task that predates task update times, are given the
-  migration time as the start of their retention clock. Every
-  mutation reloads and rewrites the file under an advisory file lock,
-  via a temporary file + fsync + rename + directory fsync, so
-  concurrent writers and power loss do not silently corrupt it. The
-  storage format is an implementation detail; the semantics above are
-  normative.
+- The reference implementation stores all of this in one SQLite
+  database (Python's standard-library `sqlite3` only), with one
+  table per record kind — tasks, processed nonces, the message
+  index, outgoing records — each keyed by `(peer, id)`: every entry
+  is inserted, updated or deleted on its own row, and the store is
+  never rewritten whole. Every mutation runs as a single
+  `BEGIN IMMEDIATE` transaction, so the read, the decision and the
+  write of one receive — deduplication, the nonce claim, the task
+  commit — are atomic, and two receivers (threads or processes)
+  cannot both accept the same mail. The database runs in WAL mode
+  with `synchronous=FULL`: a committed transaction survives power
+  loss. The schema carries a **format stamp** in
+  `PRAGMA user_version`. A ledger file written by the JSON
+  iterations of the store is migrated into the database **exactly
+  once**, on first open: the JSON layouts are the stamped nested
+  layout, the same layout without a stamp, and the earliest flat
+  `"<peer>:<id>"` key layout — a flat file is first normalised to
+  the nested layout, and the entries are then imported in a single
+  transaction. The original JSON file is renamed to
+  `<path>.pre-sqlite.bak` and kept as a backup — never overwritten
+  or deleted. A stamped JSON file is authoritative as-is, even if
+  a key in it happens to contain `":"`. A file that already uses
+  the nested layout is not a legacy flat file even while it
+  carries no stamp: the nested iterations also carry the
+  task-update-times map, which the flat layout never had, so a
+  stamp-less file WITH that map is recognised as nested and only
+  its entries are imported. (Detecting legacy entries by shape
+  alone misread such a file: for a peer id containing `":"` whose
+  message index held an entry under the id `at`, the nested map
+  itself looked like a legacy entry and the migration corrupted
+  the index on first load.) Tasks that arrive through the
+  migration, and any stored task that predates task update times,
+  are given the migration time as the start of their retention
+  clock. The storage format is an implementation detail; the
+  semantics above are normative.
 
 ## 10. Sealed form (optional encryption)
 
@@ -989,7 +997,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.12", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.13", "sealed": "<base64>"}
   ```
 
 - The subject `op` tag is `Sealed`, and the `task` and `ctx` tags
@@ -1037,7 +1045,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.12**.
+  The current version is **0.1.0-alpha.13**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b1`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
 - A receiver MUST reject any block whose `binding` it does not
   recognise, and any block whose `version` is not *compatible* with
   its own (Section 7, step 4). There is no negotiation. The
@@ -1045,6 +1053,12 @@ TEST ONLY keys).
   - a version string that does not parse as three numeric
     components with an optional pre-release suffix is never
     compatible;
+  - a numeric component with a leading zero does not parse at
+    all — `00.1.0-alpha.13` is not a spelling of `0.1.0-alpha.13`, and
+    neither is a numeric pre-release identifier with a leading
+    zero (`0.1.0-alpha.013`): the scheme is SemVer's, and SemVer
+    forbids leading zeroes in numeric identifiers (this rejection
+    was added in 0.1.0-alpha.13);
   - if **either** side is a pre-release (`-alpha.N`, `-beta.N`,
     `-rc.N`, …), only an exact match is compatible — so while an
     implementation is itself a pre-release, the rule is in
@@ -1074,11 +1088,10 @@ TEST ONLY keys).
     so recorded does not change during beta. Independent
     implementations are interoperability-tested against the
     current beta. (This definition replaces the earlier one —
-    "beta: the specification is frozen" — which was found unworkable
-    in advance of the beta stage: decided wire changes, such as
-    the key rotation scheduled for a later version, were still
-    outstanding. The definition is therefore adopted in advance,
-    in this alpha; the beta stage itself begins at 0.1.0-beta.0. The formal freeze now happens at 1.0.0, or at
+    "beta: the specification is frozen" — which the move to
+    0.1.0-alpha.12 found unworkable: decided wire changes, such as
+    the key rotation scheduled for a later beta, were still
+    outstanding. The formal freeze now happens at 1.0.0, or at
     its release candidates.)
   - **rc**: a release candidate for 1.0.0; the wire format is the
     1.0.0 format, and only defects are fixed.
@@ -1363,6 +1376,27 @@ TEST ONLY keys).
   key ids, validity windows, revocation) — is deliberately NOT
   in alpha.12: it is scheduled for a later version (0.1.0-alpha.14)
   and is recorded as a known limitation until then
+  (Section 15).
+- **Changes in 0.1.0-alpha.13** relative to 0.1.0-alpha.12. No wire
+  change: the block, the subject form, the sealed form and every
+  acceptance rule are exactly as in alpha.12 — the two changes are
+  to version *parsing* and to the reference implementation's
+  storage. (1) Version parsing now follows SemVer strictly: a
+  numeric component with a leading zero (`00.1.0-alpha.13`,
+  `0.01.0`, a numeric pre-release identifier such as `beta.01`)
+  is not a version of this scheme and never parses, where
+  alpha.12's parser accepted it as the version without the zero.
+  A peer running alpha.12 therefore accepts a leading-zero spelling
+  that alpha.13 rejects; the spellings are non-conformant under
+  either reading of SemVer, and no conformant sender emits them.
+  (2) The reference implementation's ledger is now a SQLite
+  database instead of a JSON document (Section 9): entry-level
+  writes, one `BEGIN IMMEDIATE` transaction per receive, WAL with
+  `synchronous=FULL`, and a one-time migration of JSON-era ledger
+  files that keeps the original file as a backup. Storage remains
+  an implementation detail; the ledger semantics of Section 9 are
+  unchanged. Item **(A)** of the alpha.12 proposal — signing-key
+  rotation — is NOT in alpha.13 either: it moves to alpha.14 or after
   (Section 15).
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version

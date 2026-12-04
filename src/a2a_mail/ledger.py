@@ -3,78 +3,131 @@ independent of the mail transport (design precondition #1).
 Also holds the processed-nonce set used for replay protection and the
 message-id index used for SendMessage idempotency.
 
-Storage is one JSON file. Robustness properties:
-- Every per-peer map is NESTED: tasks, processed nonces, the message
-  index and the outgoing record are stored as {peer: {id: entry}}, so
-  no key is ever a string concatenation of peer and id. A peer id or
-  task/message id containing ":" therefore cannot collide with another
-  peer's scope or escape its own: two peers can never overwrite or
-  read each other's tasks, and GetTask only ever looks inside the
-  requesting peer's scope. The peer argument is REQUIRED: there is no
-  unscoped lookup and no unscoped fallback. (Ledger files written by
-  earlier iterations, which used flat "<peer>:<id>" keys, are migrated
-  to the nested layout the first time they are loaded — the format
-  stamp below makes that migration run exactly once.)
+Storage is one SQLite database (Python standard library `sqlite3`
+only), with one row per entry:
+
+    tasks     (peer, task_id)    -> the task's canonical A2A JSON
+    processed (peer, nonce)      -> the processed-nonce record
+    messages  (peer, message_id) -> the SendMessage idempotency entry
+    outgoing  (peer, message_id) -> this agent's outgoing record
+
+Robustness properties:
+
+- Scoping is structural: every table's primary key LEADS with the
+  peer, so no key is ever a string concatenation of peer and id. A
+  peer id or task/message id containing ":" therefore cannot collide
+  with another peer's scope or escape its own: two peers can never
+  overwrite or read each other's tasks, and GetTask only ever looks
+  inside the requesting peer's scope. The peer argument is REQUIRED:
+  there is no unscoped lookup and no unscoped fallback.
+- Every mutation runs as a single `BEGIN IMMEDIATE` transaction and
+  is committed before the call returns, so a crash mid-operation
+  leaves either the whole update or none of it. In particular the
+  nonce check-and-set is a single such transaction
+  (claim_processed): two concurrent receivers — threads or
+  processes — cannot both pass the replay check for the same nonce,
+  because the second writer's transaction only starts once the
+  first has committed, and then sees the committed claim. A claim
+  can be released (release_processed) when processing fails before
+  any effect, so a legitimate retry is not silently swallowed.
+- Durability matches the fsync discipline of the JSON-file store
+  this replaces: the database runs in WAL mode with
+  `synchronous=FULL`, so a committed transaction survives power
+  loss.
 - Task updates are monotonic: a stored task's status never moves
-  backwards. An update whose status.timestamp is older than the stored
-  one is dropped, and a task that has reached a terminal state
-  (COMPLETED / FAILED / CANCELED / REJECTED) is never overwritten by a
-  different or non-terminal state.
-- A stored task's history is capped at MAX_TASK_HISTORY entries: when
-  a task is stored, only its most recent entries are kept and the
-  oldest are dropped. The cap bounds ledger growth for tasks that are
-  continued many times.
+  backwards. An update whose status.timestamp is older than the
+  stored one is dropped, and a task that has reached a terminal
+  state (COMPLETED / FAILED / CANCELED / REJECTED) is never
+  overwritten by a different or non-terminal state.
+- A stored task's history is capped at MAX_TASK_HISTORY entries:
+  when a task is stored, only its most recent entries are kept and
+  the oldest are dropped. The cap bounds ledger growth for tasks
+  that are continued many times.
 - Processed-nonce entries, message-index entries and outgoing
-  records carry a timestamp and are pruned on save once older than
-  RETENTION_DAYS. Tasks carry a last-update time too, but only a
-  task in a TERMINAL state is ever pruned by age: a non-terminal
-  task (WORKING, INPUT_REQUIRED, AUTH_REQUIRED, ...) may be resumed
-  however late, so pruning it would silently destroy work its owner
-  still expects to continue. The retention (32 days) deliberately
-  covers the sentAt freshness span (30 days into the past plus 1 day
-  of tolerated future skew), so a nonce can never be pruned while a
-  mail carrying it could still pass the freshness check. Legacy
-  entries without a timestamp are kept.
-- The file carries a format stamp ("format": FORMAT_VERSION). The
-  migration from the legacy flat "<peer>:<id>" key layout runs ONLY
-  when the stamp is absent — exactly once — and the stamp is written
-  as part of that same save. A file that already uses the nested
-  layout is recognised by its task-update-times map ("task_times",
-  which the flat layout never had): for such a file the migration
-  is skipped and only the stamp is written. (Shape-sniffing the
-  nested maps for legacy entries misread one of them — a peer id
-  containing ":" whose message index held an entry under the id
-  "at" — and corrupted the index on first load; 0.1.0-alpha.7.)
-  Tasks that arrive through the migration (or that predate task
-  update times) are given the migration time as the start of their
-  retention clock.
-- The nonce check-and-set is a single locked operation
-  (claim_processed), so two concurrent receivers cannot both pass the
-  replay check for the same nonce. A claim can be released
-  (release_processed) when processing fails before any effect, so a
-  legitimate retry is not silently swallowed.
-- Every mutation reloads the file and writes it back while holding an
-  advisory file lock (<path>.lock), and the write is temp-file + fsync
-  + rename + directory fsync, so concurrent writers and power loss do
-  not silently corrupt or roll back the ledger.
+  records carry a timestamp and are pruned (DELETE) on write once
+  older than RETENTION_DAYS. Tasks carry a last-update time too,
+  but only a task in a TERMINAL state is ever pruned by age: a
+  non-terminal task (WORKING, INPUT_REQUIRED, AUTH_REQUIRED, ...)
+  may be resumed however late, so pruning it would silently destroy
+  work its owner still expects to continue. The retention (32 days)
+  deliberately covers the sentAt freshness span (30 days into the
+  past plus 1 day of tolerated future skew), so a nonce can never
+  be pruned while a mail carrying it could still pass the freshness
+  check. Legacy entries without a timestamp are kept.
+- The schema carries a format stamp (PRAGMA user_version =
+  FORMAT_VERSION). A ledger file written by the JSON iterations of
+  this store — the stamped nested layout (JSON format 2), the same
+  layout without a stamp, or the legacy flat "<peer>:<id>" key
+  layout — is migrated into the database EXACTLY ONCE, the first
+  time it is opened: the flat layout is first normalised to the
+  nested one (the shape-sniffing rules of the JSON store are kept,
+  so a stamp-less file that already uses the nested layout is
+  recognised by its task-update-times map and is NOT run through
+  the flat migration — see _load_legacy_json), the entries are
+  imported in a single transaction, and the original JSON file is
+  renamed to "<path>.pre-sqlite.bak" (a numbered suffix if that
+  name is taken) and kept as a backup — never overwritten or
+  deleted. Tasks that arrive through the flat migration (or that
+  predate task update times) are given the migration time as the
+  start of their retention clock.
+- The `data` attribute is a read-only SNAPSHOT of the whole store
+  in the legacy nested-dict shape ({"tasks": {peer: {id: task}},
+  "task_times": ..., "processed": ..., "messages": ...,
+  "outgoing": ...}), kept for inspection and for callers written
+  against the JSON-era layout. Mutating the snapshot does not
+  write back; the Ledger methods are the only write path.
 """
 import copy
-import fcntl
 import json
 import os
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 RETENTION_DAYS = 32
 MAX_TASK_HISTORY = 200  # stored history entries kept per task (newest)
-FORMAT_VERSION = 2  # ledger file format stamp; migration runs once,
-# only while this stamp is absent (see _refresh)
+FORMAT_VERSION = 3  # ledger format stamp: 2 was the nested JSON file,
+# 3 is this SQLite store. Kept in PRAGMA user_version.
+_JSON_FORMAT_VERSION = 2  # the stamp carried by the last JSON layout
 TERMINAL_STATES = {
     "TASK_STATE_COMPLETED",
     "TASK_STATE_FAILED",
     "TASK_STATE_CANCELED",
     "TASK_STATE_REJECTED",
 }
+
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS tasks (
+           peer TEXT NOT NULL,
+           task_id TEXT NOT NULL,
+           task_json TEXT NOT NULL,
+           updated_at TEXT,
+           PRIMARY KEY (peer, task_id))""",
+    """CREATE TABLE IF NOT EXISTS processed (
+           peer TEXT NOT NULL,
+           nonce TEXT NOT NULL,
+           entry_json TEXT NOT NULL,
+           at TEXT,
+           PRIMARY KEY (peer, nonce))""",
+    """CREATE TABLE IF NOT EXISTS messages (
+           peer TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           entry_json TEXT NOT NULL,
+           at TEXT,
+           PRIMARY KEY (peer, message_id))""",
+    """CREATE TABLE IF NOT EXISTS outgoing (
+           peer TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           entry_json TEXT NOT NULL,
+           at TEXT,
+           PRIMARY KEY (peer, message_id))""",
+)
+
+# entry maps pruned by their "at" timestamp: table -> id column
+_ENTRY_TABLES = {"processed": "nonce", "messages": "message_id",
+                 "outgoing": "message_id"}
 
 
 def _status_of(task_json: dict):
@@ -98,158 +151,283 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _migrate_flat_keys(data: dict):
+    """Move legacy flat "<peer>:<id>" entries of a JSON ledger into
+    the nested {peer: {id: entry}} layout. A value that itself looks
+    like a stored entry (a task object, or a record carrying note/at
+    or task_id/at fields) under a key containing ":" is a legacy
+    flat entry; nested peer maps do not match that shape. The split
+    is at the FIRST ":", which recovers the layout written by the
+    earliest iterations (their peer ids contained no ":")."""
+    tasks = data["tasks"]
+    for key, value in list(tasks.items()):
+        if isinstance(value, dict) and ("id" in value or "status" in value) \
+                and ":" in key:
+            peer, _, task_id = key.partition(":")
+            tasks.setdefault(peer, {})[task_id] = value
+            del tasks[key]
+    for name in ("messages", "outgoing"):
+        mapping = data[name]
+        for key, value in list(mapping.items()):
+            if isinstance(value, dict) \
+                    and ("task_id" in value or "at" in value) and ":" in key:
+                peer, _, entry_id = key.partition(":")
+                mapping.setdefault(peer, {})[entry_id] = value
+                del mapping[key]
+    processed = data["processed"]
+    for key, value in list(processed.items()):
+        looks_like_entry = isinstance(value, str) or (
+            isinstance(value, dict) and ("note" in value or "at" in value))
+        if looks_like_entry and ":" in key:
+            peer, _, nonce = key.partition(":")
+            processed.setdefault(peer, {})[nonce] = value
+            del processed[key]
+    # Tasks that arrive through this migration — and any stored
+    # task that predates task update times — have no retention
+    # clock. Give them one, starting at the migration time, so the
+    # pruning rule applies to them on the same terms as to every
+    # other task (terminal ones age out from here; non-terminal
+    # ones are never pruned, stamp or not).
+    times = data["task_times"]
+    for peer, scope in data["tasks"].items():
+        if not isinstance(scope, dict):
+            continue
+        peer_times = times.setdefault(peer, {})
+        for task_id in scope:
+            if task_id not in peer_times:
+                peer_times[task_id] = _now_iso()
+
+
 class Ledger:
     def __init__(self, path: str):
         self.path = path
-        self.data = {"format": FORMAT_VERSION,
-                     "tasks": {}, "task_times": {}, "processed": {},
-                     "messages": {}, "outgoing": {}}
-        with self._locked():
-            self._refresh()
+        self._ensure_store()
 
-    @contextmanager
-    def _locked(self):
-        fd = os.open(self.path + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
+    # ---------- store setup and the one-time JSON migration ----------
+
+    def _connect(self):
+        conn = sqlite3.connect(self.path, timeout=30.0,
+                               isolation_level=None)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+        return conn
+
+    def _ensure_store(self):
+        if os.path.exists(self.path) and os.path.getsize(self.path) > 0:
+            with open(self.path, "rb") as f:
+                magic = f.read(len(_SQLITE_MAGIC))
+            if magic != _SQLITE_MAGIC:
+                # A JSON-era ledger file: migrate it exactly once.
+                data, migrated_flat = self._load_legacy_json()
+                os.replace(self.path, self._backup_path())
+                self._remove_stale_sidecars()
+                conn = self._connect()
+                try:
+                    self._create_schema(conn)
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        self._import_json(conn, data)
+                        if migrated_flat:
+                            self._prune(conn)
+                        conn.execute("COMMIT")
+                    except BaseException:
+                        conn.execute("ROLLBACK")
+                        raise
+                finally:
+                    conn.close()
+                return
+        conn = self._connect()
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            self._create_schema(conn)
         finally:
-            os.close(fd)  # closing the fd releases the flock
+            conn.close()
 
-    def _refresh(self):
-        """Reload from disk. Caller must hold the lock."""
-        if os.path.exists(self.path):
+    def _create_schema(self, conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in _SCHEMA:
+                conn.execute(statement)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                conn.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+    def _backup_path(self) -> str:
+        base = self.path + ".pre-sqlite.bak"
+        if not os.path.exists(base):
+            return base
+        n = 1
+        while os.path.exists(f"{base}.{n}"):
+            n += 1
+        return f"{base}.{n}"
+
+    def _remove_stale_sidecars(self):
+        # The file at self.path was just replaced (it held JSON, not
+        # a database): a WAL/SHM pair left behind by a previous
+        # database at this path must not be replayed into the new
+        # one.
+        for suffix in ("-wal", "-shm"):
+            sidecar = self.path + suffix
+            if os.path.exists(sidecar):
+                os.remove(sidecar)
+
+    def _load_legacy_json(self):
+        """Load a JSON-era ledger file and normalise it to the
+        nested layout, exactly as the JSON store's loader did.
+        Returns (data, ran_flat_migration)."""
+        try:
             with open(self.path, encoding="utf-8") as f:
-                self.data = json.load(f)
-            # A file carrying "task_times" already uses the nested
-            # layout — that map was introduced together with it, and
-            # the legacy flat layout never had it. Such a file is
-            # NOT a migration candidate even while it has no format
-            # stamp (files written by the first nested iteration):
-            # running the shape-based migration over nested maps
-            # corrupted a message index whose peer id contained ":"
-            # and whose entry id was "at" (the nested map then has
-            # an "at" key, which the legacy-entry heuristic mistook
-            # for a flat entry's timestamp field).
-            already_nested = "task_times" in self.data
-            self.data.setdefault("tasks", {})
-            self.data.setdefault("task_times", {})
-            self.data.setdefault("processed", {})
-            self.data.setdefault("messages", {})
-            self.data.setdefault("outgoing", {})
-            if self.data.get("format") != FORMAT_VERSION:
-                # No format stamp: this file predates the stamp, so
-                # the legacy-layout migration runs — this once, and
-                # only for a file that is not already nested. The
-                # stamp is written in the same save, so no later load
-                # ever migrates again (a stamped file is authoritative
-                # as-is, even if a key in it happens to contain ":").
-                if not already_nested:
-                    self._migrate_flat_keys()
-                self.data["format"] = FORMAT_VERSION
-                self._save()
+                data = json.load(f)
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise ValueError(
+                f"ledger file {self.path!r} is neither a SQLite "
+                f"database nor a legacy JSON ledger") from e
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"ledger file {self.path!r} is not a JSON ledger object")
+        # A file carrying "task_times" already uses the nested
+        # layout — that map was introduced together with it, and the
+        # legacy flat layout never had it. Such a file is NOT a
+        # flat-migration candidate even while it has no format stamp
+        # (files written by the first nested iteration): running the
+        # shape-based migration over nested maps corrupted a message
+        # index whose peer id contained ":" and whose entry id was
+        # "at" (the nested map then has an "at" key, which the
+        # legacy-entry heuristic mistook for a flat entry's
+        # timestamp field).
+        already_nested = "task_times" in data
+        data.setdefault("tasks", {})
+        data.setdefault("task_times", {})
+        data.setdefault("processed", {})
+        data.setdefault("messages", {})
+        data.setdefault("outgoing", {})
+        ran_flat = False
+        if data.get("format") != _JSON_FORMAT_VERSION and not already_nested:
+            # No JSON-era stamp and not already nested: the legacy
+            # flat-layout migration runs — this once. A stamped file
+            # is authoritative as-is, even if a key in it happens to
+            # contain ":".
+            _migrate_flat_keys(data)
+            ran_flat = True
+        return data, ran_flat
 
-    def _migrate_flat_keys(self):
-        """Move legacy flat "<peer>:<id>" entries into the nested
-        {peer: {id: entry}} layout. A value that itself looks like a
-        stored entry (a task object, or a record carrying note/at or
-        task_id/at fields) under a key containing ":" is a legacy flat
-        entry; nested peer maps do not match that shape. The split is
-        at the FIRST ":", which recovers the layout written by earlier
-        iterations (their peer ids contained no ":")."""
-        tasks = self.data["tasks"]
-        for key, value in list(tasks.items()):
-            if isinstance(value, dict) and ("id" in value or "status" in value) \
-                    and ":" in key:
-                peer, _, task_id = key.partition(":")
-                tasks.setdefault(peer, {})[task_id] = value
-                del tasks[key]
-        for name in ("messages", "outgoing"):
-            mapping = self.data[name]
-            for key, value in list(mapping.items()):
-                if isinstance(value, dict) \
-                        and ("task_id" in value or "at" in value) and ":" in key:
-                    peer, _, entry_id = key.partition(":")
-                    mapping.setdefault(peer, {})[entry_id] = value
-                    del mapping[key]
-        processed = self.data["processed"]
-        for key, value in list(processed.items()):
-            looks_like_entry = isinstance(value, str) or (
-                isinstance(value, dict) and ("note" in value or "at" in value))
-            if looks_like_entry and ":" in key:
-                peer, _, nonce = key.partition(":")
-                processed.setdefault(peer, {})[nonce] = value
-                del processed[key]
-        # Tasks that arrive through this migration — and any stored
-        # task that predates task update times — have no retention
-        # clock. Give them one, starting at the migration time, so
-        # the pruning rule applies to them on the same terms as to
-        # every other task (terminal ones age out from here;
-        # non-terminal ones are never pruned, stamp or not).
-        times = self.data["task_times"]
-        for peer, scope in self.data["tasks"].items():
+    def _import_json(self, conn, data: dict):
+        """Import a normalised legacy JSON ledger. Caller holds the
+        write transaction."""
+        times = data.get("task_times", {})
+        for peer, scope in data["tasks"].items():
             if not isinstance(scope, dict):
                 continue
-            peer_times = times.setdefault(peer, {})
-            for task_id in scope:
-                if task_id not in peer_times:
-                    peer_times[task_id] = _now_iso()
-
-    def _save(self):
-        """Persist. Caller must hold the lock."""
-        self._prune()
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
-        dir_fd = os.open(os.path.dirname(os.path.abspath(self.path)), os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)  # make the rename itself durable
-        finally:
-            os.close(dir_fd)
-
-    def _prune(self):
-        cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
-        for name in ("processed", "messages", "outgoing"):
-            mapping = self.data[name]
-            for peer in list(mapping):
-                self._prune_map(mapping[peer], cutoff)
-                if not mapping[peer]:
-                    del mapping[peer]
-        times = self.data["task_times"]
-        tasks = self.data["tasks"]
-        for peer in list(times):
-            for task_id, at in list(times[peer].items()):
-                ts = _parse_ts(at)
-                if ts is None or ts >= cutoff:
+            peer_times = times.get(peer, {}) if isinstance(
+                times.get(peer, {}), dict) else {}
+            for task_id, task in scope.items():
+                conn.execute(
+                    "INSERT OR REPLACE INTO tasks"
+                    " (peer, task_id, task_json, updated_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (peer, task_id, json.dumps(task, ensure_ascii=False),
+                     peer_times.get(task_id)))
+        for table, id_column in _ENTRY_TABLES.items():
+            for peer, scope in data[table].items():
+                if not isinstance(scope, dict):
                     continue
-                task = tasks.get(peer, {}).get(task_id)
-                if task is not None:
-                    state, _ = _status_of(task)
-                    if state not in TERMINAL_STATES:
-                        # A non-terminal task is never pruned: its
-                        # owner may resume it however late (a task
-                        # parked in INPUT_REQUIRED for a month is
-                        # still continuable). Only finished work
-                        # ages out of the ledger.
-                        continue
-                del times[peer][task_id]
-                if peer in tasks:
-                    tasks[peer].pop(task_id, None)
-            if not times[peer]:
-                del times[peer]
+                for entry_id, entry in scope.items():
+                    at = entry.get("at") if isinstance(entry, dict) else None
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO {table}"
+                        f" (peer, {id_column}, entry_json, at)"
+                        " VALUES (?, ?, ?, ?)",
+                        (peer, entry_id,
+                         json.dumps(entry, ensure_ascii=False), at))
 
-    @staticmethod
-    def _prune_map(mapping, cutoff):
-        for key, entry in list(mapping.items()):
-            at = entry.get("at") if isinstance(entry, dict) else None
-            if not at:
-                continue  # legacy entry without timestamp: kept
+    # ---------- transactions ----------
+
+    @contextmanager
+    def _write_txn(self):
+        """One BEGIN IMMEDIATE transaction: the read, the decision
+        and the write of a single ledger operation are atomic, and
+        writers in other processes serialise on it."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _read_conn(self):
+        conn = self._connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def _prune(self, conn):
+        """Delete aged-out entries. Caller holds the write
+        transaction. Mirrors the JSON store's prune-on-save rule."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+        for table, id_column in _ENTRY_TABLES.items():
+            rows = conn.execute(
+                f"SELECT peer, {id_column}, at FROM {table}"
+                " WHERE at IS NOT NULL").fetchall()
+            for peer, entry_id, at in rows:
+                ts = _parse_ts(at)
+                if ts is not None and ts < cutoff:
+                    conn.execute(
+                        f"DELETE FROM {table}"
+                        f" WHERE peer = ? AND {id_column} = ?",
+                        (peer, entry_id))
+        rows = conn.execute(
+            "SELECT peer, task_id, task_json, updated_at FROM tasks"
+            " WHERE updated_at IS NOT NULL").fetchall()
+        for peer, task_id, task_json, at in rows:
             ts = _parse_ts(at)
-            if ts is not None and ts < cutoff:
-                del mapping[key]
+            if ts is None or ts >= cutoff:
+                continue
+            state, _ = _status_of(json.loads(task_json))
+            if state not in TERMINAL_STATES:
+                # A non-terminal task is never pruned: its owner may
+                # resume it however late (a task parked in
+                # INPUT_REQUIRED for a month is still continuable).
+                # Only finished work ages out of the ledger.
+                continue
+            conn.execute(
+                "DELETE FROM tasks WHERE peer = ? AND task_id = ?",
+                (peer, task_id))
+
+    # ---------- snapshot (legacy nested-dict shape, read-only) ----------
+
+    @property
+    def data(self):
+        with self._read_conn() as conn:
+            tasks, task_times = {}, {}
+            for peer, task_id, task_json, at in conn.execute(
+                    "SELECT peer, task_id, task_json, updated_at"
+                    " FROM tasks"):
+                tasks.setdefault(peer, {})[task_id] = json.loads(task_json)
+                if at is not None:
+                    task_times.setdefault(peer, {})[task_id] = at
+            snapshot = {"format": FORMAT_VERSION, "tasks": tasks,
+                        "task_times": task_times}
+            for table, id_column in _ENTRY_TABLES.items():
+                mapping = {}
+                for peer, entry_id, entry_json in conn.execute(
+                        f"SELECT peer, {id_column}, entry_json"
+                        f" FROM {table}"):
+                    mapping.setdefault(peer, {})[entry_id] = json.loads(
+                        entry_json)
+                snapshot[table] = mapping
+            return snapshot
 
     # tasks, scoped per peer (peer is REQUIRED: no unscoped keys)
     @staticmethod
@@ -264,20 +442,29 @@ class Ledger:
         The stored copy's history is capped at MAX_TASK_HISTORY
         entries, newest kept."""
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            scope = self.data["tasks"].setdefault(peer, {})
-            existing = scope.get(task_json["id"])
-            if existing is not None and not self._update_allowed(existing, task_json):
+        with self._write_txn() as conn:
+            row = conn.execute(
+                "SELECT task_json FROM tasks"
+                " WHERE peer = ? AND task_id = ?",
+                (peer, task_json["id"])).fetchone()
+            existing = json.loads(row[0]) if row else None
+            if existing is not None and not self._update_allowed(
+                    existing, task_json):
                 return existing
             stored = task_json
             history = stored.get("history")
             if isinstance(history, list) and len(history) > MAX_TASK_HISTORY:
                 stored = copy.deepcopy(stored)
                 stored["history"] = history[-MAX_TASK_HISTORY:]
-            scope[stored["id"]] = stored
-            self.data["task_times"].setdefault(peer, {})[stored["id"]] = _now_iso()
-            self._save()
+            conn.execute(
+                "INSERT INTO tasks (peer, task_id, task_json, updated_at)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (peer, task_id) DO UPDATE SET"
+                " task_json = excluded.task_json,"
+                " updated_at = excluded.updated_at",
+                (peer, stored["id"],
+                 json.dumps(stored, ensure_ascii=False), _now_iso()))
+            self._prune(conn)
             return stored
 
     @staticmethod
@@ -294,10 +481,12 @@ class Ledger:
 
     def get_task(self, task_id: str, peer: str):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            task = self.data["tasks"].get(peer, {}).get(task_id)
-            return copy.deepcopy(task) if task is not None else None
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT task_json FROM tasks"
+                " WHERE peer = ? AND task_id = ?",
+                (peer, task_id)).fetchone()
+            return json.loads(row[0]) if row else None
 
     def find_task_by_message(self, peer: str, message_id: str):
         """Find a stored task in this peer's scope whose history carries
@@ -306,13 +495,16 @@ class Ledger:
         message index was not (the process died in between), the task
         itself is still found and re-answered, never re-executed."""
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            for task in self.data["tasks"].get(peer, {}).values():
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                "SELECT task_json FROM tasks WHERE peer = ?",
+                (peer,)).fetchall()
+            for (task_json,) in rows:
+                task = json.loads(task_json)
                 history = task.get("history") or []
                 if any(isinstance(h, dict) and h.get("messageId") == message_id
                        for h in history):
-                    return copy.deepcopy(task)
+                    return task
             return None
 
     # SendMessage idempotency: (peer, messageId) -> task ref. The entry
@@ -321,25 +513,30 @@ class Ledger:
     # told apart from a genuine retry (SPEC Section 8.1).
     def get_message(self, peer: str, message_id: str):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            entry = self.data["messages"].get(peer, {}).get(message_id)
-            return dict(entry) if entry else None
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT entry_json FROM messages"
+                " WHERE peer = ? AND message_id = ?",
+                (peer, message_id)).fetchone()
+            return json.loads(row[0]) if row else None
 
     def record_message(self, peer: str, message_id: str, task_id: str,
                        context_id: str = "", request_hash: str = None):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            entry = {
-                "task_id": task_id,
-                "context_id": context_id,
-                "at": _now_iso(),
-            }
-            if request_hash is not None:
-                entry["request_hash"] = request_hash
-            self.data["messages"].setdefault(peer, {})[message_id] = entry
-            self._save()
+        entry = {
+            "task_id": task_id,
+            "context_id": context_id,
+            "at": _now_iso(),
+        }
+        if request_hash is not None:
+            entry["request_hash"] = request_hash
+        with self._write_txn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO messages"
+                " (peer, message_id, entry_json, at) VALUES (?, ?, ?, ?)",
+                (peer, message_id, json.dumps(entry, ensure_ascii=False),
+                 entry["at"]))
+            self._prune(conn)
 
     # Outgoing SendMessage record: (peer, messageId) for every request
     # THIS agent sent. It is what makes an incoming TaskResult
@@ -348,72 +545,93 @@ class Ledger:
     def record_outgoing(self, peer: str, message_id: str, context_id: str = "",
                         task_id: str = None):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            self.data["outgoing"].setdefault(peer, {})[message_id] = {
-                "task_id": task_id,
-                "context_id": context_id,
-                "at": _now_iso(),
-            }
-            self._save()
+        entry = {
+            "task_id": task_id,
+            "context_id": context_id,
+            "at": _now_iso(),
+        }
+        with self._write_txn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO outgoing"
+                " (peer, message_id, entry_json, at) VALUES (?, ?, ?, ?)",
+                (peer, message_id, json.dumps(entry, ensure_ascii=False),
+                 entry["at"]))
+            self._prune(conn)
 
     def get_outgoing(self, peer: str, message_id: str):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            entry = self.data["outgoing"].get(peer, {}).get(message_id)
-            return dict(entry) if entry else None
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT entry_json FROM outgoing"
+                " WHERE peer = ? AND message_id = ?",
+                (peer, message_id)).fetchone()
+            return json.loads(row[0]) if row else None
 
     def set_outgoing_task(self, peer: str, message_id: str, task_id: str):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            entry = self.data["outgoing"].get(peer, {}).get(message_id)
-            if entry is not None:
+        with self._write_txn() as conn:
+            row = conn.execute(
+                "SELECT entry_json FROM outgoing"
+                " WHERE peer = ? AND message_id = ?",
+                (peer, message_id)).fetchone()
+            if row is not None:
+                entry = json.loads(row[0])
                 entry["task_id"] = task_id
-                self._save()
+                conn.execute(
+                    "UPDATE outgoing SET entry_json = ?"
+                    " WHERE peer = ? AND message_id = ?",
+                    (json.dumps(entry, ensure_ascii=False), peer, message_id))
+                self._prune(conn)
 
     # replay protection: processed nonces, scoped per sender peer
     def seen(self, peer: str, nonce: str) -> bool:
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            return nonce in self.data["processed"].get(peer, {})
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM processed WHERE peer = ? AND nonce = ?",
+                (peer, nonce)).fetchone()
+            return row is not None
 
     def mark_processed(self, peer: str, nonce: str, note: str = ""):
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            self.data["processed"].setdefault(peer, {})[nonce] = {
-                "note": note,
-                "at": _now_iso(),
-            }
-            self._save()
+        entry = {"note": note, "at": _now_iso()}
+        with self._write_txn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO processed"
+                " (peer, nonce, entry_json, at) VALUES (?, ?, ?, ?)",
+                (peer, nonce, json.dumps(entry, ensure_ascii=False),
+                 entry["at"]))
+            self._prune(conn)
 
     def claim_processed(self, peer: str, nonce: str, note: str = "") -> bool:
-        """Atomic check-and-set under one lock: True when this caller
-        claimed the (peer, nonce) pair, False when it was already
-        processed."""
+        """Atomic check-and-set in a single BEGIN IMMEDIATE
+        transaction: True when this caller claimed the (peer, nonce)
+        pair, False when it was already processed. The primary key
+        is the backstop: even a caller that somehow raced the check
+        cannot insert a second claim."""
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            scope = self.data["processed"].setdefault(peer, {})
-            if nonce in scope:
+        entry = {"note": note, "at": _now_iso()}
+        with self._write_txn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM processed WHERE peer = ? AND nonce = ?",
+                (peer, nonce)).fetchone()
+            if row is not None:
                 return False
-            scope[nonce] = {
-                "note": note,
-                "at": _now_iso(),
-            }
-            self._save()
+            conn.execute(
+                "INSERT INTO processed (peer, nonce, entry_json, at)"
+                " VALUES (?, ?, ?, ?)",
+                (peer, nonce, json.dumps(entry, ensure_ascii=False),
+                 entry["at"]))
+            self._prune(conn)
             return True
 
     def release_processed(self, peer: str, nonce: str):
         """Undo a claim (used when processing failed before any effect,
         so a retry of the same mail is not silently ignored)."""
         self._check_peer(peer)
-        with self._locked():
-            self._refresh()
-            scope = self.data["processed"].get(peer, {})
-            if nonce in scope:
-                del scope[nonce]
-                self._save()
+        with self._write_txn() as conn:
+            cursor = conn.execute(
+                "DELETE FROM processed WHERE peer = ? AND nonce = ?",
+                (peer, nonce))
+            if cursor.rowcount:
+                self._prune(conn)

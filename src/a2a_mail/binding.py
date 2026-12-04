@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.12 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.13 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.12",
+    "version": "0.1.0-alpha.13",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -23,7 +23,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.12",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.13",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". A sealed mail's subject task/ctx
 tags are "-" and its human-readable summary carries neither payload

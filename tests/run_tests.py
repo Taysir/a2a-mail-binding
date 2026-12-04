@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.12. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.13. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -321,21 +321,30 @@ def t_nonce_retention_pruning():
     # save — in the processed set AND the message index AND the
     # outgoing records; legacy timestamp-less entries are kept.
     from datetime import timedelta
+    import json as _json
     from a2a_mail import Ledger
     path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
-    led = Ledger(path)
     now = datetime.now(timezone.utc)
     old = (now - timedelta(days=33)).isoformat()
     edge = (now - timedelta(days=31)).isoformat()
-    led.data["processed"]["peer-old"] = {"nonce": {"note": "SendMessage", "at": old}}
-    led.data["processed"]["peer-edge"] = {"nonce": {"note": "SendMessage", "at": edge}}
-    led.data["processed"]["peer-legacy"] = {"nonce": "SendMessage"}
-    led.data["messages"]["alice"] = {
-        "m-old": {"task_id": "t", "context_id": "", "at": old},
-        "m-edge": {"task_id": "t", "context_id": "", "at": edge}}
-    led.data["outgoing"]["bob"] = {
-        "m-old": {"task_id": None, "context_id": "", "at": old},
-        "m-legacy": {"task_id": None, "context_id": ""}}
+    # Seed the aged entries as a JSON-era ledger file; opening it
+    # migrates it into the SQLite store, and the entries land in the
+    # store exactly as written (the assertions below read them back
+    # through the ledger's snapshot view).
+    seed = {"format": 2, "tasks": {}, "task_times": {},
+            "processed": {
+                "peer-old": {"nonce": {"note": "SendMessage", "at": old}},
+                "peer-edge": {"nonce": {"note": "SendMessage", "at": edge}},
+                "peer-legacy": {"nonce": "SendMessage"}},
+            "messages": {"alice": {
+                "m-old": {"task_id": "t", "context_id": "", "at": old},
+                "m-edge": {"task_id": "t", "context_id": "", "at": edge}}},
+            "outgoing": {"bob": {
+                "m-old": {"task_id": None, "context_id": "", "at": old},
+                "m-legacy": {"task_id": None, "context_id": ""}}}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(seed, f)
+    led = Ledger(path)
     led.mark_processed("fresh", "nonce", "SendMessage")  # triggers save + prune
     assert "peer-old" not in led.data["processed"]
     assert "nonce" in led.data["processed"]["peer-edge"]  # 31 days: inside the 32-day retention
@@ -1159,8 +1168,7 @@ def t_ledger_nested_keys_no_cross_peer_collision():
     assert led.get_task("x", peer="a:b")["status"]["state"] == "TASK_STATE_WORKING"
     assert led.get_task("x", peer="a") is None      # no cross-scope read
     assert led.get_task("b:x", peer="a:b") is None
-    raw = _json.load(open(path, encoding="utf-8"))
-    assert set(raw["tasks"].keys()) == {"a", "a:b"}  # the file itself is nested
+    assert set(led.data["tasks"].keys()) == {"a", "a:b"}  # the store itself is nested
     assert Ledger(path).get_task("x", peer="a:b") is not None
     # a legacy flat-key file (peer ids without ":") is migrated on load
     legacy = {"tasks": {"alice:task-9": {"id": "task-9", "status": {
@@ -1236,14 +1244,15 @@ def t_task_history_cap_and_task_pruning():
     # a live (non-terminal) task stored alongside, also backdated below
     led.put_task({"id": "t-live", "status": {"state": "TASK_STATE_INPUT_REQUIRED",
                   "timestamp": now.isoformat()}}, peer="alice")
-    # backdate both tasks' last update beyond the retention, in the file
+    # backdate both tasks' last update beyond the retention, in the store
     old = (now - timedelta(days=33)).isoformat()
-    with open(path, encoding="utf-8") as f:
-        raw = _json.load(f)
-    raw["task_times"]["alice"]["t-big"] = old
-    raw["task_times"]["alice"]["t-live"] = old
-    with open(path, "w", encoding="utf-8") as f:
-        _json.dump(raw, f)
+    import sqlite3
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE tasks SET updated_at = ?"
+                 " WHERE peer = 'alice' AND task_id IN ('t-big', 't-live')",
+                 (old,))
+    conn.commit()
+    conn.close()
     led2 = Ledger(path)
     led2.mark_processed("alice", "fresh-nonce", "SendMessage")  # save triggers prune
     assert led2.get_task("t-big", peer="alice") is None       # terminal: pruned
@@ -1475,15 +1484,16 @@ def t_input_required_task_survives_retention_and_resumes():
     task_id = envelope.parse_body(r1[1])["task"]["id"]
     assert envelope.parse_body(r1[1])["task"]["status"]["state"] == \
         "TASK_STATE_INPUT_REQUIRED"
-    # backdate the task's last update 33 days in the ledger file,
+    # backdate the task's last update 33 days in the ledger store,
     # then force save cycles (each save prunes what may be pruned)
     path = b.ledger.path
-    with open(path, encoding="utf-8") as f:
-        raw = _json.load(f)
-    raw["task_times"]["alice"][task_id] = \
-        (datetime.now(timezone.utc) - timedelta(days=33)).isoformat()
-    with open(path, "w", encoding="utf-8") as f:
-        _json.dump(raw, f)
+    import sqlite3
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE tasks SET updated_at = ? WHERE task_id = ?",
+                 ((datetime.now(timezone.utc)
+                   - timedelta(days=33)).isoformat(), task_id))
+    conn.commit()
+    conn.close()
     b.ledger.mark_processed("alice", "prune-trigger", "SendMessage")
     assert b.ledger.get_task(task_id, peer="alice") is not None, \
         "a non-terminal task was pruned by age"
@@ -1496,11 +1506,21 @@ def t_input_required_task_survives_retention_and_resumes():
 
 
 def t_ledger_format_stamp_migrates_once():
-    # 0.1.0-alpha.6 (E): the ledger file carries a format stamp. The
+    # 0.1.0-alpha.6 (E): the ledger carries a format stamp. The
     # legacy flat-key migration runs only while the stamp is absent —
     # exactly once — and tasks that arrive through it (or predate
     # task update times) get the migration time as their clock start.
+    # 0.1.0-alpha.13: the stamp is now the SQLite store's schema stamp
+    # (PRAGMA user_version), and the migration is the one-time import
+    # of a JSON-era ledger file into the database: the JSON file
+    # becomes a backup and the path a database, so a second open
+    # cannot migrate again. (The JSON-era second half of this test —
+    # a flat-looking key added to a stamped JSON file is not
+    # migrated — has no counterpart here: a stamped JSON file is
+    # imported as nested, which the stampless/stamped nested tests
+    # cover.)
     import json as _json
+    import sqlite3
     from a2a_mail import Ledger
     from a2a_mail.ledger import FORMAT_VERSION
     path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
@@ -1512,20 +1532,20 @@ def t_ledger_format_stamp_migrates_once():
         _json.dump(legacy, f)
     led = Ledger(path)
     assert led.get_task("task-7", peer="alice") is not None  # migrated
-    with open(path, encoding="utf-8") as f:
-        raw = _json.load(f)
-    assert raw.get("format") == FORMAT_VERSION, "stamp was not written"
-    assert raw["task_times"]["alice"]["task-7"], \
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == \
+        FORMAT_VERSION, "stamp was not written"
+    conn.close()
+    assert led.data["task_times"]["alice"]["task-7"], \
         "migrated task got no retention clock"
-    # a stamped file is authoritative as-is: a flat-looking key that
-    # appears later is NOT migrated on the next load
-    raw["tasks"]["alice:task-8"] = {"id": "task-8", "status": {
-        "state": "TASK_STATE_COMPLETED", "timestamp": now}}
-    with open(path, "w", encoding="utf-8") as f:
-        _json.dump(raw, f)
+    # the original JSON file is preserved as the migration backup
+    backup = path + ".pre-sqlite.bak"
+    with open(backup, encoding="utf-8") as f:
+        assert _json.load(f)["tasks"]["alice:task-7"]["id"] == "task-7"
+    # a second open does not migrate again: no further backup appears
     led2 = Ledger(path)
-    assert led2.get_task("task-8", peer="alice") is None, \
-        "migration ran again on a stamped file"
+    assert not os.path.exists(backup + ".1"), \
+        "migration ran again on a SQLite ledger"
     assert led2.get_task("task-7", peer="alice") is not None
 
 
@@ -1635,8 +1655,10 @@ def t_ledger_nested_stampless_not_migrated():
     # migration: for peer "a:b" with a message index entry under the
     # id "at", the nested map itself matched the legacy-entry shape
     # ("at" is a key of it) and the migration corrupted the index.
-    # A task_times map marks the file as already nested; only the
-    # stamp is written.
+    # A task_times map marks the file as already nested; it is
+    # imported as nested and the database carries the stamp.
+    # (0.1.0-alpha.13: the file is a JSON-era ledger; opening it
+    # migrates it into the SQLite store.)
     import json as _json
     from a2a_mail import Ledger
     from a2a_mail.ledger import FORMAT_VERSION
@@ -1661,11 +1683,13 @@ def t_ledger_nested_stampless_not_migrated():
     assert led.get_task("t-1", peer="a:b") is not None
     assert led.get_outgoing("a:b", "m-9") is not None
     assert led.seen("a:b", "n-1")
-    with open(path, encoding="utf-8") as f:
-        raw = _json.load(f)
-    assert raw.get("format") == FORMAT_VERSION, "stamp was not written"
-    assert set(raw["messages"].keys()) == {"a:b"}, raw["messages"]
-    assert set(raw["tasks"].keys()) == {"a:b"}, raw["tasks"]
+    import sqlite3
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == \
+        FORMAT_VERSION, "stamp was not written"
+    conn.close()
+    assert set(led.data["messages"].keys()) == {"a:b"}, led.data["messages"]
+    assert set(led.data["tasks"].keys()) == {"a:b"}, led.data["tasks"]
 
 
 def t_resend_with_different_role_rejected():
@@ -2327,6 +2351,206 @@ def t_sealed_receive_ignores_subject_task_ctx_tags():
         body3, "does not match")
 
 
+_CONCURRENT_CHILD = r'''
+import json, sys
+m = json.load(open(sys.argv[1]))
+sys.path.insert(0, m["src"])
+from a2a_mail import MailAgent, Ledger
+
+def handler(msg):
+    with open(m["counter"], "a") as f:
+        f.write("x\n")
+    return "done"
+
+agent = MailAgent("bob", m["b_sign"][0], m["b_sign"][1],
+                  m["b_box"][0], m["b_box"][1],
+                  peers={"alice": {"verify": m["a_verify"],
+                                   "box": m["a_box_pub"]}},
+                  ledger=Ledger(m["ledger"]), handler=handler)
+try:
+    reply = agent.receive(m["subject"], m["body"])
+except Exception as e:
+    print("error", type(e).__name__, e)
+    sys.exit(1)
+print("replied" if reply else "ignored")
+'''
+
+_CRASH_CHILD = r'''
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from a2a_mail import Ledger
+led = Ledger(sys.argv[2])
+conn = led._connect()
+conn.execute("BEGIN IMMEDIATE")
+conn.execute(
+    "INSERT INTO processed (peer, nonce, entry_json, at)"
+    " VALUES ('alice', 'uncommitted-nonce', '{}',"
+    " '2026-01-01T00:00:00+00:00')")
+os.kill(os.getpid(), signal.SIGKILL)
+'''
+
+
+def t_sqlite_migration_nested_stamped_keeps_backup():
+    # 0.1.0-alpha.13: a JSON-era ledger in the stamped nested layout
+    # (format 2) is imported into the SQLite store on first open.
+    # The original JSON file is kept as "<path>.pre-sqlite.bak",
+    # the path itself becomes a database, and a second open does
+    # not migrate again.
+    import json as _json
+    from a2a_mail import Ledger
+    path = os.path.join(tempfile.mkdtemp(prefix="a2a-mail-test-"), "ledger.json")
+    now = datetime.now(timezone.utc).isoformat()
+    task = {"id": "t-nest", "contextId": "ctx-nest",
+            "status": {"state": "TASK_STATE_COMPLETED", "timestamp": now},
+            "history": [{"messageId": "m-nest", "role": "ROLE_USER",
+                         "parts": [{"text": "hi"}]}]}
+    nested = {"format": 2,
+              "tasks": {"alice": {"t-nest": task}},
+              "task_times": {"alice": {"t-nest": now}},
+              "processed": {"alice": {"n-nest": {"note": "SendMessage",
+                                                 "at": now}}},
+              "messages": {"alice": {"m-nest": {"task_id": "t-nest",
+                                                "context_id": "ctx-nest",
+                                                "request_hash": "h-nest",
+                                                "at": now}}},
+              "outgoing": {"bob": {"m-out": {"task_id": None,
+                                                "context_id": "ctx-nest",
+                                                "at": now}}}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(nested, f)
+    led = Ledger(path)
+    # everything is readable through the API, in its own peer scope
+    assert led.get_task("t-nest", peer="alice")["id"] == "t-nest"
+    assert led.get_task("t-nest", peer="bob") is None
+    assert led.seen("alice", "n-nest")
+    entry = led.get_message("alice", "m-nest")
+    assert entry["task_id"] == "t-nest" and entry["request_hash"] == "h-nest"
+    assert led.get_outgoing("bob", "m-out")["context_id"] == "ctx-nest"
+    assert led.find_task_by_message("alice", "m-nest")["id"] == "t-nest"
+    # the path is a database now, and the JSON original is the backup
+    with open(path, "rb") as f:
+        assert f.read(16) == b"SQLite format 3\x00"
+    backup = path + ".pre-sqlite.bak"
+    with open(backup, encoding="utf-8") as f:
+        assert _json.load(f) == nested
+    # a second open migrates nothing and creates no further backup
+    led2 = Ledger(path)
+    assert led2.get_task("t-nest", peer="alice") is not None
+    assert not os.path.exists(backup + ".1")
+    with open(backup, encoding="utf-8") as f:
+        assert _json.load(f) == nested
+
+
+def t_concurrent_receive_no_double_execution():
+    # 0.1.0-alpha.13: several PROCESSES receive the same mail against
+    # one ledger file. The nonce claim is a single BEGIN IMMEDIATE
+    # transaction, so exactly one process dispatches the message:
+    # the handler runs once, one reply is produced, and the other
+    # receivers ignore the mail as a duplicate.
+    import json as _json
+    import subprocess
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    a_sign = crypto.generate_signing_key()
+    a_box = crypto.generate_box_key()
+    b_sign = crypto.generate_signing_key()
+    b_box = crypto.generate_box_key()
+    a = MailAgent("alice", a_sign[0], a_sign[1], a_box[0], a_box[1],
+                  peers={"bob": {"verify": b_sign[1], "box": b_box[1]}},
+                  ledger=Ledger(os.path.join(tmp, "alice-ledger.db")))
+    subject, body = a.compose_send_message("bob", "concurrent hello")
+    material = {"src": os.path.abspath(
+                    os.path.join(os.path.dirname(__file__), "..", "src")),
+                "b_sign": b_sign, "b_box": b_box,
+                "a_verify": a_sign[1], "a_box_pub": a_box[1],
+                "ledger": os.path.join(tmp, "bob-ledger.db"),
+                "counter": os.path.join(tmp, "count.txt"),
+                "subject": subject, "body": body}
+    with open(os.path.join(tmp, "material.json"), "w") as f:
+        _json.dump(material, f)
+    child = os.path.join(tmp, "child.py")
+    with open(child, "w") as f:
+        f.write(_CONCURRENT_CHILD)
+    procs = [subprocess.Popen(
+                 [sys.executable, child, os.path.join(tmp, "material.json")],
+                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for _ in range(4)]
+    results = [p.communicate(timeout=180) for p in procs]
+    for out, err in results:
+        assert "error" not in out, (out, err)
+    replies = sum(1 for out, _ in results if out.strip() == "replied")
+    assert replies == 1, results  # exactly one process dispatched it
+    with open(os.path.join(tmp, "count.txt")) as f:
+        assert len(f.read().splitlines()) == 1  # handler ran exactly once
+    led = Ledger(os.path.join(tmp, "bob-ledger.db"))
+    assert len(led.data["tasks"].get("alice", {})) == 1
+
+
+def t_ledger_crash_mid_transaction():
+    # 0.1.0-alpha.13: a process killed in the middle of a ledger
+    # transaction leaves the database intact: committed work
+    # survives, the uncommitted transaction is rolled back, and the
+    # store keeps working afterwards.
+    import sqlite3
+    import subprocess
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    path = os.path.join(tmp, "ledger.db")
+    led = Ledger(path)
+    assert led.claim_processed("alice", "committed-nonce", "SendMessage")
+    child = os.path.join(tmp, "crash_child.py")
+    with open(child, "w") as f:
+        f.write(_CRASH_CHILD)
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+    proc = subprocess.run([sys.executable, child, src, path],
+                          capture_output=True, text=True, timeout=180)
+    assert proc.returncode != 0  # it killed itself mid-transaction
+    led2 = Ledger(path)
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    conn.close()
+    assert led2.seen("alice", "committed-nonce")  # committed work survives
+    assert not led2.seen("alice", "uncommitted-nonce")  # killed txn rolled back
+    # and the store is fully usable afterwards
+    assert led2.claim_processed("alice", "uncommitted-nonce", "SendMessage")
+
+
+def t_version_leading_zeros_rejected():
+    # 0.1.0-alpha.13: version parsing follows SemVer — a numeric
+    # component with a leading zero is not a version at all, not a
+    # spelling of the version without the zero. "00.1.0-alpha.13"
+    # never parses, is never compatible (not even with itself), and
+    # a validly signed block or a subject marker carrying it is
+    # rejected like any other unparseable version.
+    from a2a_mail.envelope import parse_version, versions_compatible as vc
+    for bad in ("00.1.0", "0.01.0", "0.1.00", "00.1.0-alpha.13",
+                "0.1.0-alpha.013", "0.1.0-alpha.00", "0.1.0-01"):
+        assert parse_version(bad) is None, bad
+        assert not vc(bad, PROFILE_VERSION), bad
+        assert not vc(bad, bad), bad
+    # a single zero is a perfectly good numeric identifier
+    assert parse_version("0.1.0-0") == (0, 1, 0, "0")
+    assert parse_version("0.1.0-alpha.12") == (0, 1, 0, "alpha.12")
+    assert parse_version(PROFILE_VERSION) is not None
+    # block level: a validly signed block whose version is the
+    # leading-zero spelling of this very version is rejected
+    a, b = fresh_pair()
+    req = {"message": {"messageId": "m-lz", "role": "ROLE_USER",
+                       "parts": [{"text": "hi"}]}}
+    block = signed_block(a, "SendMessage", nonce="n-lz", request=req)
+    block["version"] = "0" + PROFILE_VERSION
+    del block["sig"]
+    block["sig"] = crypto.sign(a.sign_priv, _canonical(block))
+    expect_binding_error(b, envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block),
+                         "incompatible profile version")
+    # subject level: the version marker is refused outright
+    try:
+        envelope.parse_subject(
+            f"#a2a:v0{PROFILE_VERSION} #op:SendMessage #task:- #ctx:-")
+        raise AssertionError("leading-zero subject marker accepted")
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2405,5 +2629,9 @@ if __name__ == "__main__":
     check("incompatible block version rejected", t_incompatible_block_version_rejected)
     check("sealed subject and summary hide task/context ids", t_sealed_subject_hides_task_and_context)
     check("sealed receive checks only the op subject tag", t_sealed_receive_ignores_subject_task_ctx_tags)
+    check("SQLite migration of a stamped nested JSON ledger keeps the backup", t_sqlite_migration_nested_stamped_keeps_backup)
+    check("concurrent receive across processes executes exactly once", t_concurrent_receive_no_double_execution)
+    check("ledger survives a crash mid-transaction", t_ledger_crash_mid_transaction)
+    check("leading-zero version numbers are rejected", t_version_leading_zeros_rejected)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.12 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.13 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -32,7 +32,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.13 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -43,7 +43,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -88,7 +88,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.12", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.13", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -120,21 +120,27 @@ matching major.
   NaN/Infinity. From multipart mail it decodes the
   Content-Transfer-Encoding and takes the text/plain part (UTF-8 when
   no charset is declared)
-- `ledger.py` — the task ledger (a JSON file) and the record of
-  processed nonces (replay prevention). Storage is a nested structure
-  with IDs hanging under the peer (`{peer: {ID: record}}`), so no
-  cross-scope collision arises from string keys of the form
-  `"{peer}:{ID}"` (a file in the old flat-key format is migrated
-  exactly once, on its first load, and only when it carries no
-  format-version stamp; the stamp is then written. Tasks that arrived
-  by migration, and tasks without timestamps, take the migration time
-  as the start of their retention clock). GetTask looks up only within
-  the requesting peer's scope
+- `ledger.py` — the task ledger (SQLite, using only the Python
+  standard library's `sqlite3`) and the record of processed nonces
+  (replay prevention). Storage is one row per entry in each table
+  (the primary key is `(peer, ID)`), with INSERT/UPDATE per entry
+  (the whole ledger is never rewritten). The scope is the structure
+  of the primary key itself, so no cross-scope collision arises from
+  string keys (a ledger file in an old JSON format — the stamped
+  nested form, the unstamped nested form, or the old flat-key form —
+  is migrated into the database exactly once, at first open. The
+  original file is kept as a backup at `<path>.pre-sqlite.bak`, never
+  overwritten or deleted. Tasks that arrived by migration, and tasks
+  without timestamps, take the migration time as the start of their
+  retention clock). GetTask looks up only within the requesting peer's
+  scope
   (peer is a required argument; unscoped keys were also removed from
   the API). Task updates preserve the monotonicity of
   status.timestamp, and terminal states are never rolled back. Nonce
-  checking and recording happen as a single operation under the lock
-  (a claim), which can be released if the handler fails. It also keeps
+  checking and recording happen in a single `BEGIN IMMEDIATE`
+  transaction (a claim); even if several processes receive at the
+  same time, no double acceptance occurs, and the claim can be
+  released if the handler fails. It also keeps
   the messageId→taskId mapping, guaranteeing SendMessage idempotency
   (when only the task was saved and the index is missing, it recovers
   by looking the task up from history; at that point the body of the
@@ -164,8 +170,8 @@ matching major.
   records, and in addition the tasks themselves (but only tasks in a
   terminal state; a non-terminal task is never pruned by elapsed
   time). The history stored per task is capped at the most recent 200
-  entries. Writes use a file lock + fsync +
-  rename, so they survive concurrency and power loss
+  entries. Committed content survives even a power loss, through
+  WAL + `synchronous=FULL` transactions
 - `binding.py` — `MailAgent`. Canonicalization for signatures and
   sealing is JCS (RFC 8785, the `jcs` package on PyPI). compose
   (generating SendMessage / GetTask mail, with optional In-Reply-To /
@@ -204,8 +210,8 @@ matching major.
 
 ## Verification
 
-- `tests/run_tests.py` — all 77 items pass (2026-12-04, after the
-  0.1.0-alpha.12 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 81 items pass (2026-12-04, after the
+  0.1.0-alpha.13 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -280,7 +286,13 @@ matching major.
   rejection of a block whose version is incompatible, the taskId and
   contextId not appearing in a sealed mail's subject or summary, and
   a sealed receive not checking the subject task/ctx tags (while the
-  plain-mail checking remains in force)
+  plain-mail checking remains in force), migration of a stamped
+  nested-form JSON ledger to SQLite (the backup is kept, and
+  migration runs exactly once), concurrent receive from several
+  processes (no double execution), the ledger's resilience to a
+  forced kill in the middle of a transaction (what was committed
+  remains, what was not does not), and rejection of a version number
+  with a leading zero
 - `vectors/verify_vectors.py` — all 8 vector cases pass (the freshness
   window is avoided by time injection)
 - `vectors/verify_signatures.py` — independent verification that does
@@ -307,6 +319,36 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.13 (2026-12-04)
+
+No wire change. The ledger's move to SQLite, at Bob's request, plus
+two small items.
+
+- **The ledger moved to SQLite**: `ledger.py`'s storage was replaced,
+  from rewriting the whole JSON document (file lock + temporary file +
+  fsync + rename) to per-entry INSERT/UPDATE through the standard
+  library's `sqlite3`. The Ledger API and behaviour are unchanged.
+  A receive's reads, decisions, and writes (deduplication, nonce
+  checking, task finalization) happen in a single `BEGIN IMMEDIATE`
+  transaction, so even if several processes receive at the same time,
+  no double acceptance occurs. Durability is WAL +
+  `synchronous=FULL`, equivalent to the previous fsync. The schema's
+  format stamp is `PRAGMA user_version`. An old JSON ledger (stamped
+  nested / unstamped nested / old flat-key) is migrated exactly once,
+  at first open, and the original file is kept as `.pre-sqlite.bak`.
+  The 32-day retention and the pruning (DELETE) rules are as before
+  (SPEC §9)
+- **Version numbers with a leading zero are rejected**: a version
+  notation with a leading zero, such as `00.1.0`, `0.01.0`, or the
+  prerelease numeric identifier `alpha.01`, is not interpreted as a
+  version, following the SemVer rules (the previous parser accepted
+  it as the version without the zero). Written into SPEC §12
+- **The PEP 440 correspondence was stated**: a sentence was added to
+  SPEC §12 stating that the wire's SemVer notation `0.1.0-alpha.13`
+  and the package's PEP 440 notation `0.1.0a13` are the same version
+- (A) Key rotation is not in this version either; it moves to
+  0.1.0-alpha.14 and later
 
 ## Changes in 0.1.0-alpha.12 (2026-12-04, adopting Bob's beta proposal)
 
@@ -743,7 +785,7 @@ References can be specified, and a handler can return a complete Task
 - `CHANGELOG.md` — a summary of the changes in each version (the
   normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.12, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.13, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

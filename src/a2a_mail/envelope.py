@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.12 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-alpha.13 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 (For a sealed mail the task/ctx tags are always "-": the ids stay
 inside the seal — see binding.py and SPEC Section 10.)
 Body:
@@ -21,7 +21,7 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.12"
+PROFILE_VERSION = "0.1.0-alpha.13"
 # The profile identifier is a NAME in tag URI form (RFC 4151), not a
 # locator: it does not resolve, and it does not change between profile
 # versions (the version travels in its own field). The tag authority
@@ -58,18 +58,34 @@ _VERSION = re.compile(
     r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$")
 
 
+def _leading_zero(component: str) -> bool:
+    return len(component) > 1 and component.startswith("0")
+
+
 def parse_version(value):
-    """Parse a profile version string ("0.1.0-alpha.12") into
+    """Parse a profile version string ("0.1.0-alpha.13") into
     (major, minor, patch, prerelease-or-None), or return None when
     the string is not a version of this profile's scheme (three
     numeric components, with an optional dot-separated pre-release
-    suffix)."""
+    suffix). The scheme is SemVer's: a numeric component with a
+    leading zero ("00.1.0", "0.01.0", a numeric pre-release
+    identifier such as "beta.01") is NOT a version and never
+    parses — it is not a spelling of the version without the zero
+    (leading-zero rejection added in 0.1.0-alpha.13; SPEC
+    Section 12)."""
     if not isinstance(value, str):
         return None
     m = _VERSION.match(value)
     if m is None:
         return None
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4))
+    if any(_leading_zero(m.group(i)) for i in (1, 2, 3)):
+        return None
+    prerelease = m.group(4)
+    if prerelease is not None and any(
+            part.isdigit() and _leading_zero(part)
+            for part in prerelease.split(".")):
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), prerelease)
 
 
 def versions_compatible(received, own=PROFILE_VERSION) -> bool:

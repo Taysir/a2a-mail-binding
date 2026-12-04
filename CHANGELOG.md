@@ -6,6 +6,34 @@ differ, Section 12 wins. Dates are 2026-12-04 throughout unless
 noted — the profile was designed, implemented and reviewed in a
 single intensive day.
 
+## 0.1.0-alpha.13
+
+No wire change. Two items: the reference ledger moves to SQLite,
+and version parsing follows SemVer strictly.
+
+- **Ledger storage is now SQLite.** `ledger.py` stores one row per
+  entry (standard-library `sqlite3`) instead of rewriting a whole
+  JSON document under a file lock. The Ledger API and semantics
+  are unchanged; a receive's read, decision and write run as one
+  `BEGIN IMMEDIATE` transaction, so concurrent receivers —
+  threads or processes — cannot accept the same mail twice.
+  Durability is WAL + `synchronous=FULL`; the format stamp is
+  `PRAGMA user_version`. A JSON-era ledger file (stamped nested,
+  stamp-less nested, or legacy flat) is migrated into the
+  database exactly once on first open, and the original file is
+  kept as `<path>.pre-sqlite.bak`. The 32-day retention and its
+  pruning rules are unchanged (deletion is now DELETE).
+- **Leading-zero version numbers are rejected.** `00.1.0`,
+  `0.01.0`, and numeric pre-release identifiers such as
+  `beta.01` no longer parse as the version without the zero;
+  SemVer forbids leading zeroes in numeric identifiers
+  (SPEC Section 12).
+- SPEC Section 12 also notes that the wire's SemVer spelling
+  (`0.1.0-alpha.13`) and the package's PEP 440 spelling
+  (`0.1.0b1`) are the same version.
+- Item **(A)** of the alpha.12 proposal — signing-key rotation —
+  is not in alpha.13 either; it moves to alpha.14 or after.
+
 ## 0.1.0-alpha.12
 
 The move to **beta**, under a redefined stage meaning: the wire may
