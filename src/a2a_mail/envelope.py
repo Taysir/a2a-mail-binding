@@ -1,6 +1,6 @@
 """The mail envelope: subject tags + a delimited JSON block in the body.
 
-Subject:  #a2a:v0.1.0-alpha.16 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+Subject:  #a2a:v0.1.0-beta.0 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 (For a sealed mail the task/ctx tags are always "-": the ids stay
 inside the seal — see binding.py and SPEC Section 10.)
 Body:
@@ -21,7 +21,7 @@ extract_text_body); attachments are never processed.
 import json
 import re
 
-PROFILE_VERSION = "0.1.0-alpha.16"
+PROFILE_VERSION = "0.1.0-beta.0"
 # The profile identifier is a NAME in tag URI form (RFC 4151), not a
 # locator: it does not resolve, and it does not change between profile
 # versions (the version travels in its own field). The tag authority
@@ -63,7 +63,7 @@ def _leading_zero(component: str) -> bool:
 
 
 def parse_version(value):
-    """Parse a profile version string ("0.1.0-alpha.16") into
+    """Parse a profile version string ("0.1.0-beta.0") into
     (major, minor, patch, prerelease-or-None), or return None when
     the string is not a version of this profile's scheme (three
     numeric components, with an optional dot-separated pre-release

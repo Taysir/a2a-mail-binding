@@ -6,6 +6,63 @@ differ, Section 12 wins. Dates are 2026-12-04 throughout unless
 noted — the profile was designed, implemented and reviewed in a
 single intensive day.
 
+## 0.1.0-beta.0 (2026-12-05)
+
+The block structure is unchanged — but the version number moves,
+so under the beta exact-match rule interoperation holds only
+between the same versions. Three findings from Bob's alpha.15
+re-verification, all in the reference implementation's local
+behaviour (SPEC Section 12 is the normative record).
+
+- **The peer registry is validated at load.** The registration
+  rules of Section 6 (real booleans only, no empty validity
+  window, unique well-formed key ids) were enforced only at
+  first use of a peer's keys, so a malformed registry
+  constructed silently and failed later, mid-conversation.
+  Every entry is now normalised and refused at agent
+  construction.
+- **The store-setup lock wait is bounded, and a finished store
+  skips the lock.** The `flock` serialising store setup had no
+  bound on its wait; it now fails with a clear `TimeoutError`
+  after 30 seconds (the SQLite busy timeout's span), and a
+  store already carrying the current format stamp takes no
+  lock at all — safe because a finished database only ever
+  reaches the ledger path as a complete, stamped whole, and
+  any state not observed ready is still judged under the lock.
+- **Newly created ledger files are owner-only.** A database
+  created by store setup (including one built by the JSON
+  migration) and the `<path>.lock` file created alongside it
+  are given permissions 0600 instead of the process umask's
+  leavings; existing files keep their permissions.
+
+Five further findings, from Bob's alpha.16 re-verification,
+were folded into this same version before it was pushed:
+
+- **Policy refusals now spend the nonce.** A -32005 or -32008
+  refusal used to spend no nonce, so one signed mail could draw
+  an `Error` reply without limit. The refusal is now judged
+  inside the receive transaction, after the nonce claim, so it
+  records the nonce and nothing else; a re-delivery is silently
+  ignored and a fresh-nonce re-send is refused identically.
+- **Media types are matched as media types.**
+  `acceptedOutputModes` entries are lowercased and stripped of
+  parameters, and `*` is a wildcard in the media-range sense:
+  `*/*` and `text/*` satisfy `text/plain`. A bare type name
+  (`text`) is not a media type (RFC 6838) and satisfies nothing,
+  and neither does `*/plain`.
+- **Extension registry arguments are validated strictly.** A
+  bare string as a registry is rejected, and the registries are
+  validated at every use, so a registry reassigned after
+  construction cannot slip past the required ⊆ supported check.
+- **Ordering and the compose gap are stated.** The policy
+  judgement runs before the -32001 / -32004 / historyLength
+  -32602 checks, and the `compose` API has no way to set
+  `acceptedOutputModes` or `extensions` — a sender needing
+  either must build and sign the block by hand. The
+  `A2A-Extensions` header riding in the message's `extensions`
+  field is this profile's local reading, stated as such in SPEC
+  Section 8.1.
+
 ## 0.1.0-alpha.16 (2026-12-05)
 
 No change to existing wire formats. Two request policies that
@@ -38,8 +95,9 @@ and 8.3 are the normative record).
   the registry validates at construction.
 - In both refusals the handler does not run, nothing is
   recorded, and the nonce is not spent, so a redelivery of the
-  same mail is answered with the same `Error`. Tests grow from
-  91 to 93; the vectors gain case 11 (-32005) and case 12
+  same mail is answered with the same `Error` (changed in
+  0.1.0-beta.0: the refusal now spends the nonce). Tests grow
+  from 91 to 93; the vectors gain case 11 (-32005) and case 12
   (-32008, with the verifier configuring the receiver's
   registry for that case only), for 12 cases in total.
 

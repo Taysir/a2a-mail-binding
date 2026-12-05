@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.16 — Specification
+# a2a-mail binding 0.1.0-beta.0 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.16` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-beta.0` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,15 +33,13 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.16**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-beta.0**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
-A2A binding. This version is an **alpha** in the sense of
-Section 12: the specification is not yet frozen, and the wire
-format may still change. (Section 12 also states, in advance, the
-definition of the beta stage, which begins at 0.1.0-beta.0: the
-wire may then change only for matters recorded as decided, each
-such change advancing the beta number, with the formal freeze
-reserved for 1.0.0 or its release candidates.) The profile identifier carried in messages is a tag URI
+A2A binding. This version is a **beta** in the sense of Section 12:
+the wire format may still change, but only for matters this
+specification (or a subsequent beta's change notes) records as
+decided, and each such change advances the beta number; the formal
+freeze is reserved for 1.0.0 (or its release candidates). The profile identifier carried in messages is a tag URI
 (RFC 4151) — a name, not a locator; it does not resolve (Section 4). The text of this
 specification is maintained together with the reference implementation
 in the project repository; that location is documentation, not part of
@@ -86,10 +84,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.16 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-beta.0 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.16` — profile marker. The version here is the single
+- `#a2a:v0.1.0-beta.0` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -120,7 +118,7 @@ tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
 subject; if the `a2a` tag does not carry a version *compatible* with
 the receiver's own under the rule of Section 12 (while either side
 is a pre-release — as this beta is — that means exactly
-`v0.1.0-alpha.16`), the mail is not an a2a-mail message of a
+`v0.1.0-beta.0`), the mail is not an a2a-mail message of a
 compatible version and MUST NOT be processed further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -222,7 +220,7 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.16"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
+| `version` | string | REQUIRED | The profile version: `"0.1.0-beta.0"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -253,7 +251,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.16",
+  "version": "0.1.0-beta.0",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -406,7 +404,7 @@ execute anything, do not record a task, and **do not send any reply**
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
    `a2a` tag does not carry a version compatible with the
    receiver's own (Section 12) — for this beta, exactly
-   `v0.1.0-alpha.16` — this is not an a2a-mail message of a
+   `v0.1.0-beta.0` — this is not an a2a-mail message of a
    compatible version: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
@@ -473,11 +471,16 @@ execute anything, do not record a task, and **do not send any reply**
     required-extension check and the accepted-output-modes check —
     are applied at the end of this step, after the payload and the
     tags check out. A request that fails a policy is answered with
-    the policy's `Error` reply (Section 8.3); its nonce is
-    likewise NOT spent, nothing is recorded, and the handler does
-    not run, so a redelivery of the same mail is answered with
-    the same `Error` again. A `TaskResult` or `Error` block, and
-    a `GetTask`, are not subject to the policies.
+    the policy's `Error` reply (Section 8.3) after the nonce is
+    claimed at step 13: the refusal spends the nonce and nothing
+    else — no task, no message index — so a re-delivery of the
+    same mail is silently ignored as a replay, while a re-send
+    under a fresh nonce is answered with the same `Error` again
+    (0.1.0-beta.0; before that version the refusal spent no
+    nonce and a re-delivery was answered with the same `Error`
+    again, which let one signed mail draw an `Error` reply
+    without limit). A `TaskResult` or `Error` block, and a
+    `GetTask`, are not subject to the policies.
 13. **Replay claim and dispatch** (Section 8). Claim the
     `(from, nonce)` pair in a single atomic check-and-set against
     the processed set. If it was already present, silently
@@ -709,21 +712,37 @@ does not run.
 modes the requester accepts for the task's result. A receiver of
 this profile produces its results as plain text, so the only mode
 it can satisfy is `text/plain`. If the field is present and
-non-empty and does NOT contain `text/plain`, the receiver MUST
-NOT execute the task: it answers with the `Error` reply
-`ContentTypeNotSupportedError` (-32005) instead. An absent field,
-or an empty list, means no restriction and the request is
-processed normally; a list that contains `text/plain` (alone or
-among other modes) is likewise processed normally. The check
-happens BEFORE the nonce claim of Section 7 step 13 and nothing
-is recorded: a redelivery of the same mail is answered with the
-same `Error` again, and the handler does not run. The code is
--32005, not -32004 (`UnsupportedOperationError`): the operation
-itself is supported — `SendMessage` is this profile's core
-operation — and what cannot be satisfied is the set of requested
-output content types, which is exactly the mismatch
+non-empty and no listed mode is satisfied by `text/plain`, the
+receiver MUST NOT execute the task: it answers with the `Error`
+reply `ContentTypeNotSupportedError` (-32005) instead. An absent
+field, or an empty list, means no restriction and the request is
+processed normally. Matching is on media types: each listed mode
+is lowercased and its parameters stripped ("text/plain;
+charset=utf-8" is "text/plain"), and "*" is a wildcard in the
+media-range sense (RFC 7231) — "*/*" and "text/*" both satisfy
+`text/plain`, while "*/plain" is not a media range and satisfies
+nothing. A bare type name such as "text" is not a media type
+(RFC 6838: a media type is type "/" subtype) and satisfies
+nothing either. The check happens after the nonce claim of
+Section 7 step 13 (0.1.0-beta.0) and the refusal spends the
+nonce only — no task, no message index — so a re-delivery of
+the same mail is silently ignored and a re-send under a fresh
+nonce is answered with the same `Error` again, and the handler
+does not run. The check runs before the -32001 (unknown task
+id), -32004 (continuation of a terminal task) and historyLength
+-32602 checks of this section: a continuation of a terminal
+task that also names an unsatisfiable output mode is answered
+-32005. The code is -32005, not -32004
+(`UnsupportedOperationError`): the operation itself is
+supported — `SendMessage` is this profile's core operation —
+and what cannot be satisfied is the set of requested output
+content types, which is exactly the mismatch
 `ContentTypeNotSupportedError` names in A2A (requested content
-types incompatible with the agent's capabilities).
+types incompatible with the agent's capabilities). The
+reference implementation's `compose` API has no way to set
+`acceptedOutputModes` (nor the `extensions` of the next
+paragraph): a sender that needs either must build and sign the
+block by hand.
 
 **Extensions** (0.1.0-alpha.16). An A2A extension is activated for
 a request by declaring its URI, and a protocol binding carries
@@ -731,25 +750,33 @@ the declaration in the `A2A-Extensions` service parameter; in
 this binding the declaration rides in the message itself, in the
 `extensions` field of the `Message` (the SDK parses and re-emits
 that field, so it survives this binding's canonical round trip).
-An agent declares the extensions it requires in its agent card;
-this profile has no card exchange, so the requirement lives in
-the receiving implementation's extension registry — the local
-stand-in for the card — which the reference implementation holds
-as two configured lists, the supported extensions and the
-required extensions (a required extension is necessarily also
+That placement is this profile's local reading of where the
+service parameter rides in mail — there is no card exchange in
+this binding to confirm it against. An agent declares the
+extensions it requires in its agent card; this profile has no
+card exchange, so the requirement lives in the receiving
+implementation's extension registry — the local stand-in for
+the card — which the reference implementation holds as two
+configured lists, the supported extensions and the required
+extensions (a required extension is necessarily also
 supported; the registry is empty by default, as this profile
 defines no extensions of its own). If the registry marks an
 extension required and the incoming message does not declare it,
 the receiver MUST NOT execute the task: it answers with the
 `Error` reply `ExtensionSupportRequiredError` (-32008), the
-error A2A assigns to exactly this case. The check happens BEFORE
-the nonce claim of Section 7 step 13 and nothing is recorded: a
-redelivery of the same mail is answered with the same `Error`
+error A2A assigns to exactly this case. The check happens after
+the nonce claim of Section 7 step 13 (0.1.0-beta.0) and the
+refusal spends the nonce only — no task, no message index — so
+a re-delivery of the same mail is silently ignored and a
+re-send under a fresh nonce is answered with the same `Error`
 again, and the handler does not run. A declared extension the
 agent does not support is NOT an error: per A2A, the agent
 ignores extensions it does not support, and the request is
 processed normally. When both policies would refuse a request,
-the extension check runs first.
+the extension check runs first. The registry arguments are
+validated at construction and again at every use, so a registry
+reassigned after construction cannot slip past the required ⊆
+supported check (0.1.0-beta.0).
 
 **Handler failure.** If the handler raises (or returns something that
 cannot be turned into a valid `Task`), the receiver MUST release the
@@ -1118,7 +1145,24 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   renamed the winner's finished database to the backup name,
   leaving the ledger missing or empty — because the second
   process to take the lock finds the finished database and
-  migrates nothing. The original JSON file is renamed to
+  migrates nothing. The wait for that lock is **bounded**
+  (0.1.0-beta.0): an opener that cannot take it within the
+  busy timeout's span (30 seconds in the reference
+  implementation) fails with a clear error instead of queueing
+  without limit behind a wedged holder, and a store that is
+  already a finished database carrying the current format
+  stamp **skips the lock entirely** — the reference
+  implementation takes that shortcut, and it is safe because a
+  finished database only ever reaches the ledger path as a
+  complete, stamped whole (the migration's atomic rename, or
+  a fresh store's schema transaction under the lock), so a
+  store observed ready needs no setup, while any state not
+  observed ready is still judged under the lock. A database
+  file created by store setup, and the `<path>.lock` file
+  created alongside it, are given **owner-only permissions**
+  (0600), not whatever the process umask leaves; the
+  permissions of files that already exist are not changed
+  (0.1.0-beta.0). The original JSON file is renamed to
   `<path>.pre-sqlite.bak` and kept as a backup — never overwritten
   or deleted. A stamped JSON file is authoritative as-is, even if
   a key in it happens to contain `":"`. A file that already uses
@@ -1162,7 +1206,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.16", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-beta.0", "sealed": "<base64>"}
   ```
 
   When the recipient's box key set carries a key id, the sealed
@@ -1207,7 +1251,14 @@ carrying a validity window and a revocation flag. A registry entry
 in the original shape — a single `verify`/`box` pair — is one
 kid-less key set. A message whose `from` is not in the registry is
 rejected (Section 7, step 6), and so is one naming a key id the
-registry does not hold for that sender.
+registry does not hold for that sender. A malformed registry
+entry — a flag that is not a real boolean, an empty validity
+window, a duplicated or malformed key id (Section 6) — is
+refused **when the registry is loaded**: the reference
+implementation validates every entry at agent construction
+(0.1.0-beta.0; before beta.0 the same checks ran only at first
+use of a peer's keys, so a broken registry constructed
+silently and failed later, mid-conversation).
 
 How keys are exchanged is deliberately out of scope for this profile,
 but it MUST happen once, out of band, over a channel the operator
@@ -1230,7 +1281,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.16**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b4`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
+  The current version is **0.1.0-beta.0**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b5`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
 - A receiver MUST reject any block whose `binding` it does not
   recognise, and any block whose `version` is not *compatible* with
   its own (Section 7, step 4). There is no negotiation. The
@@ -1239,7 +1290,7 @@ TEST ONLY keys).
     components with an optional pre-release suffix is never
     compatible;
   - a numeric component with a leading zero does not parse at
-    all — `00.1.0-alpha.16` is not a spelling of `0.1.0-alpha.16`, and
+    all — `00.1.0-beta.0` is not a spelling of `0.1.0-beta.0`, and
     neither is a numeric pre-release identifier with a leading
     zero (`0.1.0-alpha.013`): the scheme is SemVer's, and SemVer
     forbids leading zeroes in numeric identifiers (this rejection
@@ -1675,8 +1726,67 @@ TEST ONLY keys).
   declared extension the agent does not support is ignored, as
   A2A prescribes, not refused. In both cases the handler does
   not run, nothing is recorded, and the nonce is not spent, so
-  a redelivery is answered with the same `Error`. The test
+  a redelivery is answered with the same `Error` (changed in
+  0.1.0-beta.0: the refusal now spends the nonce — see the
+  beta.0 entry). The test
   vectors gain cases 11 and 12 for the two refusals.
+- **Changes in 0.1.0-beta.0** relative to 0.1.0-alpha.16. **The
+  block structure is unchanged** — but the version number moves,
+  so under the beta exact-match rule (Section 12, version
+  compatibility) interoperation holds only between the same
+  versions. Three findings from Bob's alpha.15
+  re-verification, all in the reference implementation's local
+  behaviour. (1) **The peer registry is validated at load**:
+  Section 6's registration rules (real booleans only, no empty
+  validity window, unique well-formed key ids) were enforced
+  only at first use of a peer's keys, so a malformed registry
+  constructed silently and failed mid-conversation; the
+  registry is now normalised and refused at agent construction
+  (Section 11). (2) **The store-setup lock wait is bounded,
+  and a finished store skips the lock**: the `flock` of
+  Section 9 had no bound, so an opener could queue without
+  limit behind a wedged holder (and behind every other opener
+  queued ahead of it, while a long handler held a receive
+  open). The wait now fails with a clear error after the busy
+  timeout's span (30 seconds), and a store already carrying
+  the current format stamp takes no lock at all — safe
+  because a finished database only ever reaches the ledger
+  path as a complete, stamped whole, so nothing about it
+  needs setting up, and any state not observed ready is still
+  judged under the lock (Section 9). (3) **Newly created
+  ledger files are owner-only**: a database created by store
+  setup — including one built by the JSON migration — and the
+  `<path>.lock` file created alongside it are given
+  permissions 0600 rather than the process umask's leavings;
+  existing files keep their permissions (Section 9). Five
+  further findings, from Bob's alpha.16 re-verification, were
+  folded into this same version before it was pushed. (4)
+  **Policy refusals now spend the nonce** (Sections 7, 8.1):
+  a -32005 or -32008 refusal used to spend no nonce, so one
+  signed mail could draw an `Error` reply without limit — a
+  reflective mail-bomb. The refusal is now judged inside the
+  receive transaction, after the nonce claim, so it records
+  the nonce and nothing else; a re-delivery is silently
+  ignored and a fresh-nonce re-send is refused identically.
+  (5) **Media types are matched as media types** (Section
+  8.1): `acceptedOutputModes` entries are lowercased and
+  stripped of parameters, and "*" is a wildcard in the
+  media-range sense — "*/*" and "text/*" satisfy text/plain —
+  while a bare type name ("text") is not a media type (RFC
+  6838) and satisfies nothing, and neither does "*/plain".
+  (6) **Extension registry arguments are validated strictly**
+  (Section 8.1): a bare string as a registry is rejected
+  (tuple("https://…") would split it into characters), and
+  the registries are validated at every use, so a registry
+  reassigned after construction cannot slip past the required
+  ⊆ supported check. (7) **Ordering and the compose gap are
+  stated** (Section 8.1): the policy judgement runs before
+  the -32001 / -32004 / historyLength -32602 checks, and the
+  `compose` API has no way to set `acceptedOutputModes` or
+  `extensions` — a sender needing either must build and sign
+  the block by hand. The `A2A-Extensions` header riding in
+  the message's `extensions` field is this profile's local
+  reading, stated as such.
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.

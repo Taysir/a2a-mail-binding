@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.16 #op:SendMessage #task:- #ctx:-
+Subject: #a2a:v0.1.0-beta.0 #op:SendMessage #task:- #ctx:-
 Message-ID: <vector-11@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
@@ -12,7 +12,7 @@ A2A SendMessage from alice (acceptedOutputModes excludes text/plain).
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.16",
+  "version": "0.1.0-beta.0",
   "from": "alice",
   "op": "SendMessage",
   "to": "bob",
@@ -34,7 +34,7 @@ A2A SendMessage from alice (acceptedOutputModes excludes text/plain).
       ]
     }
   },
-  "sig": "LoJhhYYRgaPqX0uIIFyP1g4QmSWtS5LDXstP9VpwHOY7a0yOQbADlU+F1m3jNeSbjG2=
-Zi5iQ9CtcKi/GlkySDw=3D=3D"
+  "sig": "Q5BtVPhbkE/8U3iRbNy1oNpeMTrBFTzxXOdgdwsKR4BFf3T9MvvnhPDkGZV8SlTeJ/5=
+kSk7doQi8TbP/6g4aAg=3D=3D"
 }
 ---END A2A---

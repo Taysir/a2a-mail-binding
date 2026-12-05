@@ -98,7 +98,20 @@ Robustness properties:
   loser renamed the winner's finished database to the backup
   name, leaving the ledger missing or empty), because the
   second process to take the lock finds the finished database
-  and migrates nothing.
+  and migrates nothing. The wait for that lock is bounded
+  (0.1.0-beta.0): after SETUP_LOCK_TIMEOUT_SECONDS — the span of
+  the SQLite busy timeout — the opener fails with a TimeoutError
+  instead of queueing without limit behind a wedged holder, and
+  a store that is already a finished database of the current
+  format skips the lock entirely (safe because a finished
+  database only ever reaches the ledger path through the atomic
+  rename of a complete, stamped database, or through the schema
+  transaction of a fresh store under the lock; anything not
+  observed ready is still judged under the lock). A database
+  file created by store setup — and the "<path>.lock" file
+  created alongside it — is given owner-only permissions (0600)
+  rather than whatever the process umask leaves; the permissions
+  of files that already exist are not changed.
 - The `data` attribute is a read-only SNAPSHOT of the whole store
   in the legacy nested-dict shape ({"tasks": {peer: {id: task}},
   "task_times": ..., "processed": ..., "messages": ...,
@@ -112,8 +125,13 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+
+SETUP_LOCK_TIMEOUT_SECONDS = 30.0  # how long store setup waits for
+# the "<path>.lock" flock before failing — the same span as the
+# SQLite busy timeout used for the store's connections (0.1.0-beta.0)
 
 RETENTION_DAYS = 32
 MAX_TASK_HISTORY = 200  # stored history entries kept per task (newest)
@@ -261,17 +279,93 @@ class Ledger:
         alpha.15 two processes opening a JSON ledger at the same
         moment raced: the loser of the swap renamed the winner's
         finished database to the backup name, leaving the ledger
-        missing or empty."""
-        lock_fd = os.open(self.path + ".lock",
-                          os.O_CREAT | os.O_RDWR, 0o666)
+        missing or empty.
+
+        Two refinements (0.1.0-beta.0, Bob's alpha.15 findings):
+        the wait for the lock is BOUNDED — a process opening the
+        ledger while a long handler holds a receive open elsewhere
+        no longer queues behind every other opener without limit,
+        but fails with a clear TimeoutError after
+        SETUP_LOCK_TIMEOUT_SECONDS — and a store that is already
+        a finished database of the current format skips the lock
+        entirely. The skip is safe because a finished database
+        only ever appears at the ledger path through the atomic
+        rename of a complete, stamped database (or the schema
+        transaction of a fresh store, itself under the lock), so
+        a store observed ready needs no setup; any state that is
+        not observed ready is still judged under the lock."""
+        if self._store_ready():
+            return
+        lock_fd = self._open_setup_lock()
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            self._flock_with_timeout(lock_fd)
             try:
                 self._ensure_store_locked()
             finally:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
         finally:
             os.close(lock_fd)
+
+    def _store_ready(self) -> bool:
+        """Whether the file at self.path is already a finished
+        database carrying the current format stamp — in which
+        case setup has nothing to do and the setup lock need not
+        be taken. Any doubt (no file, a JSON-era file, a database
+        without the stamp, an unreadable file) answers False and
+        the state is judged under the lock instead."""
+        try:
+            if not os.path.exists(self.path) \
+                    or os.path.getsize(self.path) == 0:
+                return False
+            with open(self.path, "rb") as f:
+                if f.read(len(_SQLITE_MAGIC)) != _SQLITE_MAGIC:
+                    return False
+            conn = sqlite3.connect(self.path, timeout=1.0)
+            try:
+                version = conn.execute(
+                    "PRAGMA user_version").fetchone()[0]
+            finally:
+                conn.close()
+            return version == FORMAT_VERSION
+        except (OSError, sqlite3.Error):
+            return False
+
+    def _open_setup_lock(self):
+        """Open "<path>.lock", creating it with owner-only
+        permissions (0600) when this open creates it — the lock
+        file is created alongside the ledger and gets the same
+        treatment (0.1.0-beta.0). An existing file is opened as
+        it is: its permissions are not changed."""
+        lock_path = self.path + ".lock"
+        try:
+            fd = os.open(lock_path,
+                         os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        except FileExistsError:
+            return os.open(lock_path, os.O_RDWR)
+        # This open created the file: pin its permissions to
+        # 0600 even under a umask that would strip owner bits.
+        os.fchmod(fd, 0o600)
+        return fd
+
+    @staticmethod
+    def _flock_with_timeout(lock_fd):
+        """Take the exclusive flock, waiting at most
+        SETUP_LOCK_TIMEOUT_SECONDS (the SQLite busy timeout's
+        span). A holder that never releases — a wedged process —
+        makes the opener fail loudly with TimeoutError instead
+        of queueing forever behind it (0.1.0-beta.0)."""
+        deadline = time.monotonic() + SETUP_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"timed out after "
+                        f"{SETUP_LOCK_TIMEOUT_SECONDS:g}s waiting "
+                        f"for the ledger setup lock") from None
+                time.sleep(0.05)
 
     def _ensure_store_locked(self):
         tmp_path = self.path + _MIGRATE_TMP_SUFFIX
@@ -291,11 +385,17 @@ class Ledger:
                 # A JSON-era ledger file: migrate it exactly once.
                 self._migrate_json()
                 return
+        db_existed = os.path.exists(self.path)
         conn = self._connect()
         try:
             self._create_schema(conn)
         finally:
             conn.close()
+        if not db_existed:
+            # A database this setup just created gets owner-only
+            # permissions, not whatever the umask left (0.2.0-
+            # beta.0). An existing database keeps its permissions.
+            os.chmod(self.path, 0o600)
 
     def _migrate_json(self):
         """Migrate the JSON-era ledger at self.path into a SQLite
@@ -330,9 +430,12 @@ class Ledger:
                 raise
         finally:
             conn.close()
-        # The database is complete and committed. Swap it into
-        # place: the JSON original becomes the backup, then the
-        # database takes the path.
+        # The database is complete and committed. It was built
+        # fresh at the temp path by this migration, so it gets
+        # owner-only permissions before it takes the ledger path
+        # (0.1.0-beta.0). Swap it into place: the JSON original
+        # becomes the backup, then the database takes the path.
+        os.chmod(tmp_path, 0o600)
         os.replace(self.path, self._backup_path())
         self._remove_stale_sidecars()
         os.replace(tmp_path, self.path)

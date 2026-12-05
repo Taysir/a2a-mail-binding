@@ -1,0 +1,41 @@
+From: alice@example.com
+To: bob@example.com
+Subject: #a2a:v0.1.0-beta.0 #op:SendMessage #task:- #ctx:-
+Message-ID: <vector-13@a2a-mail.invalid>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+A2A SendMessage from alice (acceptedOutputModes is a wildcard that covers tex=
+t/plain).
+
+---A2A-JSON---
+{
+  "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
+",
+  "version": "0.1.0-beta.0",
+  "from": "alice",
+  "op": "SendMessage",
+  "to": "bob",
+  "nonce": "vector-13-nonce",
+  "sentAt": "2026-12-04T00:00:12+00:00",
+  "request": {
+    "message": {
+      "messageId": "vector-13-msg",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "answer as any text"
+        }
+      ]
+    },
+    "configuration": {
+      "acceptedOutputModes": [
+        "text/*"
+      ]
+    }
+  },
+  "sig": "Vbkaw1tVYfCWfZn2yN4/tqFhCxgU2PiyV31255IyxYkQAesjbLb0JfSWn3QakNV6R2g=
+vo07IwWNyDOQtffKyBw=3D=3D"
+}
+---END A2A---

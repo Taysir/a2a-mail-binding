@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.16. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-beta.0. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -2969,10 +2969,11 @@ def t_accepted_output_modes():
     # list are processed normally. A list naming ONLY modes the
     # profile cannot produce is answered ContentTypeNotSupportedError
     # (-32005, not -32004: the operation is supported, the requested
-    # output content types are what cannot be met), BEFORE the nonce
-    # claim: the handler does not run, no task is recorded, and a
-    # redelivery of the same mail is refused identically (a spent
-    # nonce would make it silently ignored instead).
+    # output content types are what cannot be met).
+    # beta.0 (N1): the refusal now spends the nonce only — no task,
+    # no message index — so a re-delivery of the same mail is
+    # silently ignored (a spent nonce makes it a replay), while a
+    # re-send under a fresh nonce is refused identically.
     calls = {"n": 0}
 
     def counting(msg):
@@ -3007,10 +3008,16 @@ def t_accepted_output_modes():
     assert a.last_error["message"] == "ContentTypeNotSupportedError"
     assert calls["n"] == 4  # the handler never ran for the refusal
     assert b.ledger.find_task_by_message("alice", "m-modes-refused") is None
-    # the nonce was NOT spent: the same mail is refused again, in
-    # the same words, rather than silently ignored as a replay
+    # the nonce WAS spent (beta.0, N1): the same mail is now
+    # silently ignored as a replay, not refused again
     r2 = send("m-modes-refused", "n-modes-refused", ["application/json"])
-    assert r2 and "#op:Error" in r2[0]
+    assert r2 is None
+    assert calls["n"] == 4
+    # a re-send under a fresh nonce is refused identically
+    r3 = send("m-modes-refused", "n-modes-refused-2", ["application/json"])
+    assert r3 and "#op:Error" in r3[0]
+    assert a.receive(*r3) is None
+    assert a.last_error["code"] == -32005, a.last_error
     assert calls["n"] == 4
 
 
@@ -3020,10 +3027,11 @@ def t_required_extension_support():
     # agent card: an extension the registry marks required MUST be
     # declared in the message's extensions (the mail carrier of
     # the A2A-Extensions service parameter), else the request is
-    # answered -32008 before the nonce claim — handler not run, no
-    # task recorded, redelivery refused identically. Declared
-    # extensions the agent does not support are ignored (A2A's
-    # rule), and with the default (empty) registry nothing changes.
+    # answered -32008. Declared extensions the agent does not
+    # support are ignored (A2A's rule), and with the default
+    # (empty) registry nothing changes. beta.0 (N1): the refusal
+    # spends the nonce only, so a re-delivery is silently ignored
+    # and a fresh-nonce re-send is refused identically.
     EXT = "https://example.com/extensions/echo-metadata/v1"
     calls = {"n": 0}
 
@@ -3051,8 +3059,16 @@ def t_required_extension_support():
     assert a.last_error["message"] == "ExtensionSupportRequiredError"
     assert calls["n"] == 0
     assert b.ledger.find_task_by_message("alice", "m-ext-missing") is None
+    # beta.0 (N1): the nonce was spent, so the same mail is now
+    # silently ignored as a replay, not refused again
     r2 = send("m-ext-missing", "n-ext-missing", None)
-    assert r2 and "#op:Error" in r2[0]  # nonce unspent: refused again
+    assert r2 is None
+    assert calls["n"] == 0
+    # a re-send under a fresh nonce is refused identically
+    r3 = send("m-ext-missing", "n-ext-missing-2", None)
+    assert r3 and "#op:Error" in r3[0]
+    assert a.receive(*r3) is None
+    assert a.last_error["code"] == -32008, a.last_error
     assert calls["n"] == 0
 
     r = send("m-ext-declared", "n-ext-declared", [EXT])
@@ -3086,6 +3102,265 @@ def t_required_extension_support():
         raise AssertionError("required-without-supported accepted")
     except BindingError:
         pass
+
+
+def t_policy_refusal_media_type_matching():
+    # beta.0 (N2): acceptedOutputModes is matched on media types
+    # after lowercasing and parameter stripping, with "*" as a
+    # wildcard in either position — "*/*" and "text/*" both
+    # satisfy text/plain, as does "Text/Plain" and "text/plain;
+    # charset=utf-8". A bare type name ("text") is not a media
+    # type (RFC 6838: type "/" subtype) and satisfies nothing, nor
+    # do malformed entries ("text/", "*/plain" names no type this
+    # profile produces) or modes of another type.
+    calls = {"n": 0}
+
+    def counting(msg):
+        calls["n"] += 1
+        return "done"
+
+    a, b = fresh_pair(handler=counting)
+
+    def send(mid, nonce, modes):
+        req = {"message": {"messageId": mid, "role": "ROLE_USER",
+                           "parts": [{"text": "hi"}]},
+               "configuration": {"acceptedOutputModes": modes}}
+        block = signed_block(a, "SendMessage", nonce=nonce, request=req)
+        return b.receive(envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block))
+
+    accepted = [
+        ("m-mt-star", "n-mt-star", ["*/*"]),
+        ("m-mt-text-star", "n-mt-text-star", ["text/*"]),
+        ("m-mt-case", "n-mt-case", ["Text/Plain"]),
+        ("m-mt-params", "n-mt-params", ["text/plain; charset=utf-8"]),
+        ("m-mt-mixed", "n-mt-mixed", ["application/json", "text/*"]),
+        ("m-mt-star-params", "n-mt-star-params", ["*/*; q=0.9"]),
+    ]
+    for mid, nonce, modes in accepted:
+        r = send(mid, nonce, modes)
+        assert r and "#op:TaskResult" in r[0], (modes, r)
+    assert calls["n"] == len(accepted)
+
+    refused = [
+        ("m-mt-bare", "n-mt-bare", ["text"]),
+        ("m-mt-json", "n-mt-json", ["application/json"]),
+        ("m-mt-html", "n-mt-html", ["text/html"]),
+        ("m-mt-empty-sub", "n-mt-empty-sub", ["text/"]),
+        ("m-mt-star-sub", "n-mt-star-sub", ["*/plain"]),
+        ("m-mt-empty-str", "n-mt-empty-str", [""]),
+    ]
+    for mid, nonce, modes in refused:
+        r = send(mid, nonce, modes)
+        assert r and "#op:Error" in r[0], (modes, r)
+        assert a.receive(*r) is None
+        assert a.last_error["code"] == -32005, (modes, a.last_error)
+    assert calls["n"] == len(accepted)  # no handler ran for refusals
+
+
+def t_extension_registry_arguments():
+    # beta.0 (N3): a bare string as a registry is rejected —
+    # tuple("https://…") would silently split it into single
+    # characters — for both registries, at construction. A
+    # registry reassigned after construction is validated when
+    # it is next read, so a bad reassignment cannot slip past
+    # the required ⊆ supported check.
+    EXT = "https://example.com/extensions/echo-metadata/v1"
+    a, b = fresh_pair()
+    for kwargs in ({"supported_extensions": EXT},
+                   {"required_extensions": EXT},
+                   {"supported_extensions": (EXT,),
+                    "required_extensions": "https://example.com/x"}):
+        try:
+            MailAgent("bad", a.sign_priv, a.sign_pub, a.box_priv, a.box_pub,
+                      peers={}, ledger=a.ledger, **kwargs)
+            raise AssertionError(f"string registry accepted: {kwargs}")
+        except BindingError:
+            pass
+
+    # a required extension reassigned in after construction,
+    # without the matching support, is refused at the next use
+    b.required_extensions = (EXT,)
+    block = signed_block(a, "SendMessage", nonce="n-reg-reassigned",
+                         request={"message": {"messageId": "m-reg-reassigned",
+                                              "role": "ROLE_USER",
+                                              "parts": [{"text": "hi"}]}})
+    try:
+        b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", block))
+        raise AssertionError("reassigned required-without-supported accepted")
+    except BindingError:
+        pass
+
+    # a registry reassigned to a bare string is likewise refused
+    # at the next use, not silently split into characters
+    b.supported_extensions = EXT
+    b.required_extensions = ()
+    try:
+        b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", block))
+        raise AssertionError("reassigned string registry accepted")
+    except BindingError:
+        pass
+
+    # a valid reassignment still works: declare the extension
+    # and the request is processed normally
+    b.supported_extensions = (EXT,)
+    b.required_extensions = (EXT,)
+    block = signed_block(a, "SendMessage", nonce="n-reg-ok",
+                         request={"message": {"messageId": "m-reg-ok",
+                                              "role": "ROLE_USER",
+                                              "parts": [{"text": "hi"}],
+                                              "extensions": [EXT]}})
+    r = b.receive(envelope.build_subject("SendMessage"),
+                  envelope.build_body("x", block))
+    assert r and "#op:TaskResult" in r[0]
+
+
+# ---------- 0.1.0-beta.0: Bob's alpha.15 findings (validation timing,
+# setup-lock bound, ledger file permissions) ----------
+
+def t_peer_registry_validated_at_construction():
+    # Finding 1 (low): the peer registry is validated when the
+    # agent is CONSTRUCTED, not at first use of a peer's keys.
+    # SPEC Section 6 and the changelog have always said a
+    # malformed registration is refused "at load" (the alpha.15
+    # type checks were specified that way), but the normalisation
+    # only ran lazily, so a broken registry constructed silently
+    # and the agent failed later, mid-conversation. Construction
+    # now normalises every entry and refuses a bad one with a
+    # BindingError naming the problem.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    ledger = Ledger(os.path.join(tmp, "agent.db"))
+    sign, box = crypto.generate_signing_key(), crypto.generate_box_key()
+    own_sign, own_box = crypto.generate_signing_key(), crypto.generate_box_key()
+
+    def construct(peers):
+        return MailAgent("alice", own_sign[0], own_sign[1],
+                         own_box[0], own_box[1],
+                         peers=peers, ledger=ledger)
+
+    # a sound registry — legacy shape and a multi-set one alike —
+    # constructs as before
+    construct({"bob": {"verify": sign[1], "box": box[1]}})
+    construct({"bob": {
+        "verify": sign[1], "box": box[1], "current": True,
+        "keys": [{"kid": "next", "verify": sign[1], "box": box[1],
+                  "not_before": "2026-01-01T00:00:00+00:00",
+                  "not_after": "2027-01-01T00:00:00+00:00",
+                  "revoked": False}]}})
+
+    def refused(peers, needle):
+        try:
+            construct(peers)
+        except BindingError as e:
+            assert needle in str(e), (needle, e)
+            return
+        raise AssertionError(f"construction accepted: {peers!r}")
+
+    # the alpha.15 type checks now bite at construction already
+    refused({"bob": {"verify": sign[1], "box": box[1],
+                        "current": "false"}}, "current")
+    refused({"bob": {"keys": [{
+        "kid": "k1", "verify": sign[1], "box": box[1],
+        "not_before": "2027-01-01T00:00:00+00:00",
+        "not_after": "2026-01-01T00:00:00+00:00"}]}}, "not_before")
+    # and so do the structural rules
+    refused({"bob": {"verify": sign[1]}}, "verify")
+    refused({"bob": "not-an-object"}, "not an object")
+    refused({"bob": {"keys": [
+        {"kid": "dup", "verify": sign[1], "box": box[1]},
+        {"kid": "dup", "verify": sign[1], "box": box[1]}]}}, "duplicate")
+    refused(["bob"], "mapping")
+
+
+def t_setup_lock_bounded_and_skippable():
+    # Finding 2 (low): the store-setup flock had no bound on its
+    # wait, and every open took it — while a long handler holds a
+    # receive open in one process, ledger opens in others queue
+    # behind each other without limit. Two changes: the wait is
+    # bounded (SETUP_LOCK_TIMEOUT_SECONDS, the busy timeout's
+    # span) and fails with a clear TimeoutError, and a store that
+    # is already a finished database of the current format skips
+    # the lock entirely — safe because a finished database only
+    # reaches the ledger path as a complete, stamped whole.
+    import fcntl
+    import time as _time
+    import a2a_mail.ledger as ledger_mod
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    path = os.path.join(tmp, "ledger.db")
+    Ledger(path)  # a finished, stamped store
+
+    lock_fd = os.open(path + ".lock", os.O_RDWR)
+    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    try:
+        # the finished store opens WITHOUT the setup lock, even
+        # while another holder keeps it
+        led = Ledger(path)
+        assert led.get_task("nope", peer="alice") is None
+
+        # an unfinished store (nothing at the path) has setup to
+        # do, so it needs the lock — and now fails, bounded and
+        # loudly, instead of waiting forever
+        fresh = os.path.join(tmp, "fresh.db")
+        fresh_fd = os.open(fresh + ".lock",
+                           os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fresh_fd, fcntl.LOCK_EX)
+        try:
+            saved = ledger_mod.SETUP_LOCK_TIMEOUT_SECONDS
+            ledger_mod.SETUP_LOCK_TIMEOUT_SECONDS = 2.0
+            try:
+                started = _time.monotonic()
+                try:
+                    Ledger(fresh)
+                    raise AssertionError("setup waited past its bound")
+                except TimeoutError as e:
+                    assert "setup lock" in str(e), e
+                elapsed = _time.monotonic() - started
+                assert 1.5 <= elapsed < 20, elapsed
+            finally:
+                ledger_mod.SETUP_LOCK_TIMEOUT_SECONDS = saved
+        finally:
+            fcntl.flock(fresh_fd, fcntl.LOCK_UN)
+            os.close(fresh_fd)
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+    # and with the holder gone, the fresh store sets up normally
+    Ledger(fresh)
+
+
+def t_new_ledger_files_owner_only():
+    # Finding 3 (info): a ledger created under a permissive umask
+    # kept the umask's permissions (0644 in Bob's environment)
+    # — the database and the ".lock" file alike. Files that store
+    # setup CREATES are now owner-only (0600) whatever the umask;
+    # files that already exist keep the permissions they have.
+    import json as _json
+    import stat
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    old_umask = os.umask(0o022)
+    try:
+        path = os.path.join(tmp, "fresh.db")
+        Ledger(path)
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(path + ".lock").st_mode) == 0o600
+        # an existing database is NOT re-permissioned on open
+        os.chmod(path, 0o644)
+        Ledger(path)
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o644
+        # a migrated ledger: the database built by the migration
+        # and swapped into place is owner-only too, as is its lock
+        jpath = os.path.join(tmp, "legacy.json")
+        nested = {"format": 2, "tasks": {}, "task_times": {},
+                  "processed": {}, "messages": {}, "outgoing": {}}
+        with open(jpath, "w", encoding="utf-8") as f:
+            _json.dump(nested, f)
+        Ledger(jpath)
+        assert stat.S_IMODE(os.stat(jpath).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(jpath + ".lock").st_mode) == 0o600
+    finally:
+        os.umask(old_umask)
 
 
 if __name__ == "__main__":
@@ -3182,5 +3457,10 @@ if __name__ == "__main__":
     check("concurrent first open migrates exactly once, ledger intact", t_concurrent_first_open_migration_keeps_ledger)
     check("acceptedOutputModes honoured, -32005 when text/plain not accepted", t_accepted_output_modes)
     check("required extension missing -> -32008, undeclared support ignored", t_required_extension_support)
+    check("acceptedOutputModes media types: wildcards, case, parameters; bare type rejected", t_policy_refusal_media_type_matching)
+    check("extension registry rejects bare strings, validated at every use", t_extension_registry_arguments)
+    check("peer registry validated at construction, not first use", t_peer_registry_validated_at_construction)
+    check("setup lock wait is bounded, finished store skips the lock", t_setup_lock_bounded_and_skippable)
+    check("newly created ledger and lock files are owner-only (0600)", t_new_ledger_files_owner_only)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

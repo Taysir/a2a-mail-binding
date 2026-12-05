@@ -1,6 +1,6 @@
-# a2a-mail binding 0.1.0-alpha.16 test vectors
+# a2a-mail binding 0.1.0-beta.0 test vectors
 
-Cases for the a2a-mail binding profile, version `0.1.0-alpha.16`
+Cases for the a2a-mail binding profile, version `0.1.0-beta.0`
 (binding identifier `tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding` —
 a tag URI (RFC 4151), a name rather than a locator; see `../SPEC.md`),
 produced by running the reference implementation.

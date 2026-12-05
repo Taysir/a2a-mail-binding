@@ -54,6 +54,8 @@ EXPECT = {
     "10-kid-names-other-key": "invalid",  # kid names set B, signed by set A
     "11-accepted-output-modes-refused": "valid",  # answered -32005, not crypto
     "12-required-extension-not-declared": "valid",  # answered -32008, not crypto
+    "13-media-type-wildcard-accepted": "valid",  # text/* satisfies text/plain
+    "14-refused-mail-replay-ignored": "valid",  # same signature as case 11
 }
 
 

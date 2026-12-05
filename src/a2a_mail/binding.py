@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.16 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-beta.0 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.16",
+    "version": "0.1.0-beta.0",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -28,7 +28,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.16",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-beta.0",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". When the recipient's box key set
 carries a key id, the sealed form also carries "kid" naming it, so
@@ -76,14 +76,19 @@ A2A v1.0 semantics honoured here:
   value — not an integer, negative, a boolean, or larger than the
   int32 range of the underlying A2A field — is answered
   InvalidParamsError (-32602) by both operations alike.
-- Two request policies are checked after payload validation and
-  BEFORE the nonce claim (0.1.0-alpha.16, SPEC Section 8.1), so a
-  refusal spends no nonce, records nothing and runs no handler —
-  and because the refusal is a pure function of the verified
-  payload, a redelivery is refused identically:
+- Two request policies are checked after payload validation, AFTER
+  the nonce claim and inside the receive transaction (0.1.0-beta.0,
+  SPEC Section 8.1), so a refusal spends the nonce and nothing else
+  — no task, no message index — and a re-delivery is silently
+  ignored as a replay, while a fresh-nonce re-send is refused
+  identically (before beta.0 the refusal spent no nonce and a
+  re-delivery was answered with the same `Error` again, which let
+  one signed mail draw an `Error` reply without limit):
   configuration.acceptedOutputModes, when present and non-empty,
   must name a mode this profile can produce (only "text/plain":
-  handler results are text), else the answer is
+  handler results are text) — matched as media types, so "*/*"
+  and "text/*" satisfy text/plain while a bare "text" and
+  "*/plain" satisfy nothing — else the answer is
   ContentTypeNotSupportedError (-32005) — the A2A error for
   requested content types the agent's capabilities cannot meet,
   NOT -32004, which is about the operation itself. And an
@@ -236,6 +241,52 @@ ERR_INTERNAL = -32603              # InternalError
 # satisfied with is "text/plain" (SPEC Section 8.1, 0.1.0-alpha.16).
 PRODUCIBLE_OUTPUT_MODES = ("text/plain",)
 
+
+def _normalize_media_type(value):
+    """Lowercase and strip parameters from a media type, returning
+    a (type, subtype) pair, or None when the value is not a
+    type/subtype pair at all. RFC 6838, Section 4.2: a media type
+    is type "/" subtype — a bare type name such as "text" is not
+    one, and satisfies nothing (0.1.0-beta.0)."""
+    if not isinstance(value, str):
+        return None
+    base = value.split(";", 1)[0].strip().lower()
+    if "/" not in base:
+        return None
+    maintype, _, subtype = base.partition("/")
+    maintype = maintype.strip()
+    subtype = subtype.strip()
+    if not maintype or not subtype:
+        return None
+    return (maintype, subtype)
+
+
+def _output_mode_satisfied(requested, producible):
+    """Whether any requested output mode is satisfied by a mode
+    this profile can produce. Comparison is on media types after
+    lowercasing and parameter stripping, with "*" as a wildcard
+    in the media-range sense (RFC 7231, Section 5.3.2): "*/*"
+    matches everything and "text/*" matches any text mode, and
+    "text/plain; charset=utf-8" is plain "text/plain". A "*"
+    anywhere else — "*/plain" is not a media range — and a
+    malformed entry (no "/" at all, empty parts) satisfies
+    nothing."""
+    for mode in requested:
+        norm = _normalize_media_type(mode)
+        if norm is None:
+            continue
+        rtype, rsub = norm
+        if rtype == "*" and rsub != "*":
+            continue
+        for p in producible:
+            pnorm = _normalize_media_type(p)
+            if pnorm is None:
+                continue
+            ptype, psub = pnorm
+            if (rtype in ("*", ptype)) and (rsub in ("*", psub)):
+                return True
+    return False
+
 # The extension registries (SPEC Section 8.1, 0.1.0-alpha.16): the
 # local stand-in for the agent card's capabilities.extensions,
 # which this binding exchanges out of band like the peer keys.
@@ -249,6 +300,40 @@ PRODUCIBLE_OUTPUT_MODES = ("text/plain",)
 # of SUPPORTED.
 SUPPORTED_EXTENSIONS = ()
 REQUIRED_EXTENSIONS = ()
+
+
+def _validate_extension_registries(supported, required):
+    """Validate (and normalise to tuples) the extension
+    registries: each must be a list, tuple, set or frozenset of
+    non-empty string URIs — a bare string is rejected outright,
+    since tuple("https://…") would silently split it into single
+    characters — and every required extension must also be
+    supported. Used at construction and at every use: a registry
+    reassigned after construction is validated when it is next
+    read, so a bad reassignment cannot slip past the subset check
+    (0.1.0-beta.0)."""
+    if supported is None:
+        supported = SUPPORTED_EXTENSIONS
+    if required is None:
+        required = REQUIRED_EXTENSIONS
+    for name, value in (("supported_extensions", supported),
+                        ("required_extensions", required)):
+        if isinstance(value, (str, bytes)) or not isinstance(
+                value, (list, tuple, set, frozenset)):
+            raise BindingError(
+                f"{name} must be a list, tuple or set of extension "
+                f"URIs, not {type(value).__name__}")
+        for uri in value:
+            if not isinstance(uri, str) or not uri:
+                raise BindingError(
+                    f"extension URI must be a non-empty string: {uri!r}")
+    supported = tuple(supported)
+    required = tuple(required)
+    missing = [u for u in required if u not in supported]
+    if missing:
+        raise BindingError(
+            f"required extensions this agent does not support: {missing}")
+    return supported, required
 
 
 MAX_SAFE_INTEGER = 2**53 - 1  # largest integer every JSON consumer
@@ -760,9 +845,21 @@ class MailAgent:
         # {agent_id: registry entry} — an entry is one key set
         # ({"verify": b64, "box": b64}, the pre-alpha.14 shape) or
         # several (a primary set plus a "keys" list); see
-        # _peer_keysets. Read lazily at every use, so entries may
-        # be (re)assigned after construction — key rotation is a
-        # registry edit.
+        # _peer_keysets. Every entry is validated HERE, at
+        # construction (0.1.0-beta.0): SPEC Section 6 and the
+        # changelog have always said a malformed registration is
+        # refused "at load", but before beta.0 the normalisation
+        # only ran at first use of a peer's keys, so a broken
+        # registry constructed silently and failed later, mid-
+        # conversation. Entries are still read at every use, so
+        # one (re)assigned after construction — key rotation is a
+        # registry edit — is normalised (and thereby validated)
+        # at that use instead.
+        if not isinstance(peers, dict):
+            raise BindingError("peer registry must be a mapping "
+                               "of agent id to registry entry")
+        for peer_id, entry in peers.items():
+            _peer_keysets(entry, peer_id)
         self.peers = peers
         self.ledger = ledger
         self.handler = handler
@@ -787,26 +884,16 @@ class MailAgent:
             raise BindingError(
                 "box_kid duplicates a retired key in box_keys")
         # Extension registries (0.1.0-alpha.16): the local stand-in
-        # for the agent card's capabilities.extensions. Read at
-        # every receive, like the peer registry, so a registry edit
-        # is a local configuration change. A required extension the
-        # agent does not itself support is incoherent — the card
-        # could never be satisfied — and is refused here.
-        self.supported_extensions = tuple(
-            SUPPORTED_EXTENSIONS if supported_extensions is None
-            else supported_extensions)
-        self.required_extensions = tuple(
-            REQUIRED_EXTENSIONS if required_extensions is None
-            else required_extensions)
-        for uri in self.supported_extensions + self.required_extensions:
-            if not isinstance(uri, str) or not uri:
-                raise BindingError(
-                    f"extension URI must be a non-empty string: {uri!r}")
-        missing = [u for u in self.required_extensions
-                   if u not in self.supported_extensions]
-        if missing:
-            raise BindingError(
-                f"required extensions this agent does not support: {missing}")
+        # for the agent card's capabilities.extensions. Validated
+        # here at construction and again at every use (a registry
+        # reassigned after construction is validated when it is
+        # next read, so a bad reassignment cannot slip past the
+        # required ⊆ supported check — 0.1.0-beta.0). A required
+        # extension the agent does not itself support is incoherent
+        # — the card could never be satisfied — and is refused here.
+        self.supported_extensions, self.required_extensions = \
+            _validate_extension_registries(supported_extensions,
+                                           required_extensions)
 
     def _box_priv_for(self, kid):
         """The own box private key a sealed block is opened with:
@@ -1130,24 +1217,6 @@ class MailAgent:
                     self._check_tags(tags, task=task_block.get("id"),
                                      ctx=task_block.get("contextId"))
 
-        if op == "SendMessage":
-            # Request policies (0.1.0-alpha.16, SPEC Section 8.1):
-            # required extensions and acceptedOutputModes are judged
-            # HERE — after full verification and payload validation,
-            # before the nonce claim — so a refusal spends no nonce,
-            # records nothing and runs no handler, and a redelivery
-            # of the same mail is refused identically. The refusal is
-            # nevertheless an Error REPLY (the sender is verified and
-            # deserves the A2A answer), unlike the silent rejections
-            # of Section 7.
-            refusal = self._request_policy_refusal(req)
-            if refusal is not None:
-                code, name = refusal
-                return self._error_reply(code, name,
-                                         to=sender, task_id=req.message.task_id,
-                                         context_id=req.message.context_id,
-                                         in_reply_to=message_id, seal=was_sealed)
-
         # One receive is ONE ledger transaction (0.1.0-alpha.14, SPEC
         # Section 9): the nonce claim, the task commit and the
         # message-index write commit together or not at all. Any
@@ -1162,6 +1231,32 @@ class MailAgent:
             # ends here.
             if not self.ledger.claim_processed(sender, nonce, op):
                 return None
+
+            if op == "SendMessage":
+                # Request policies (0.1.0-alpha.16, SPEC Section 8.1;
+                # nonce handling changed in 0.1.0-beta.0): the
+                # required-extension and accepted-output-modes
+                # checks run HERE, inside the transaction, after
+                # the nonce claim — so a refusal spends the nonce
+                # and nothing else (no task, no message index). A
+                # re-delivery of the same mail is then silently
+                # ignored by the claim above, and a re-send under
+                # a fresh nonce is refused identically. The
+                # refusal is nevertheless an Error REPLY (the
+                # sender is verified and deserves the A2A answer),
+                # unlike the silent rejections of Section 7. The
+                # policies run before dispatch, hence before the
+                # -32001 / -32004 / -32602 checks inside
+                # _on_send_message: a continuation of a terminal
+                # task that also names an unsatisfiable output
+                # mode is answered -32005.
+                refusal = self._request_policy_refusal(req)
+                if refusal is not None:
+                    code, name = refusal
+                    return self._error_reply(code, name,
+                                             to=sender, task_id=req.message.task_id,
+                                             context_id=req.message.context_id,
+                                             in_reply_to=message_id, seal=was_sealed)
 
             if op not in SUPPORTED_OPS:
                 # Fully verified but not an operation this profile
@@ -1235,8 +1330,10 @@ class MailAgent:
     def _request_policy_refusal(self, req):
         """The request-policy checks of SPEC Section 8.1
         (0.1.0-alpha.16), applied to a fully verified, payload-valid
-        SendMessage before the nonce claim. Returns (code, name) of
-        the Error to answer with, or None to dispatch normally.
+        SendMessage after the nonce claim (0.1.0-beta.0 — before
+        beta.0 they ran before the claim and spent no nonce).
+        Returns (code, name) of the Error to answer with, or None
+        to dispatch normally.
 
         Extensions first: an extension's semantics can govern what
         the message means, so support is settled before the output
@@ -1248,7 +1345,10 @@ class MailAgent:
         for a card-required extension the client did not declare.
         Declared extensions the agent does not support are NOT an
         error: A2A directs that unrecognised extensions be ignored,
-        and this profile activates none.
+        and this profile activates none. The registries are
+        validated at every use, so a registry reassigned after
+        construction cannot slip past the required ⊆ supported
+        check.
 
         Output modes second: configuration.acceptedOutputModes,
         when present and non-empty, must name at least one mode
@@ -1258,12 +1358,26 @@ class MailAgent:
         agent's capabilities. -32004 (UnsupportedOperationError) is
         not used: the operation is supported; the requested output
         content types are what cannot be met. An absent or empty
-        list is no restriction and is always accepted."""
+        list is no restriction and is always accepted. Matching is
+        on media types after lowercasing and parameter stripping,
+        with "*" as a wildcard in the media-range sense (RFC 7231):
+        "*/*" and "text/*" both satisfy text/plain, and "text/plain;
+        charset=utf-8" is plain "text/plain". A bare type name
+        such as "text" is not a media type (RFC 6838) and
+        satisfies nothing, and neither does "*/plain".
+
+        A refusal spends the nonce only: the caller claims it
+        before calling this, so the processed set holds the nonce
+        and nothing else — no task, no message index — and a
+        re-delivery is silently ignored, while a re-send under a
+        fresh nonce is refused identically."""
+        _, required = _validate_extension_registries(
+            self.supported_extensions, self.required_extensions)
         declared = set(req.message.extensions)
-        if any(uri not in declared for uri in self.required_extensions):
+        if any(uri not in declared for uri in required):
             return ERR_EXTENSION_SUPPORT_REQUIRED, "ExtensionSupportRequiredError"
         modes = list(req.configuration.accepted_output_modes)
-        if modes and not any(mode in modes for mode in PRODUCIBLE_OUTPUT_MODES):
+        if modes and not _output_mode_satisfied(modes, PRODUCIBLE_OUTPUT_MODES):
             return ERR_CONTENT_TYPE_NOT_SUPPORTED, "ContentTypeNotSupportedError"
         return None
 

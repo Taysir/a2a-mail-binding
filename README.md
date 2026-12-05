@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.16 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-beta.0 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -12,11 +12,10 @@ transport (Layer 3) with email. It is an unofficial, local specification,
 not an official binding (the official bindings are JSON-RPC / gRPC /
 HTTP+JSON only).
 
-The current stage is **alpha** (in the sense of SPEC §12: the
-specification is not yet frozen; the wire may change for matters
-decided, and the number advances each time. The formal freeze is at
-1.0.0 (or its rc)). A summary of the change history is in
-`CHANGELOG.md`; the normative record is SPEC §12.
+The current stage is **beta** (in the sense of SPEC §12: the wire
+may change only for decided matters, advancing the number each time;
+the formal freeze is at 1.0.0 (or its rc)). A summary of the change
+history is in `CHANGELOG.md`; the normative record is SPEC §12.
 
 Design premises (settled in the design discussions of 2026-12-01 to
 2026-12-04):
@@ -32,7 +31,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.16 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-beta.0 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -43,7 +42,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.16",
+  "version": "0.1.0-beta.0",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -88,7 +87,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.16", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-beta.0", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -182,7 +181,13 @@ matching major.
   (including migration from JSON) happens inside an flock on
   `<ledger path>.lock`, so even if several processes open it for the
   first time at once, the migration runs exactly once
-  (0.1.0-alpha.15). A handler runs inside receive's write
+  (0.1.0-alpha.15). From 0.1.0-beta.0, that flock's wait has a cap
+  (30 seconds; past it, initialization fails with a clear error),
+  and an initialized ledger (one carrying the current format stamp)
+  opens without taking the lock. The permissions of ledger files and
+  `.lock` files it creates are set to 0600 rather than left to the
+  umask (the permissions of existing files are not changed). A
+  handler runs inside receive's write
   transaction, so keep it short: while a long handler runs, other
   processes' receives and ledger opens are made to wait, and past
   the busy timeout (30 seconds) the result is `database is locked`.
@@ -200,9 +205,12 @@ matching major.
   `historyLength` for GetTask and SendMessage (the reply's history is
   truncated to the last N entries; an invalid value gets -32602),
   SendMessage's request policy (if `acceptedOutputModes` does not
-  include `text/plain`, -32005; an undeclared extension that the
-  registry requires, -32008. Both are judged before the nonce claim,
-  and neither executes nor records anything. 0.1.0-alpha.16), the
+  satisfy `text/plain`, -32005; an undeclared extension that the
+  registry requires, -32008. Both are judged inside the transaction,
+  after the nonce claim, and a rejection records only the nonce.
+  A re-delivery is silently ignored, and a re-send under a new nonce
+  gets the same Error. In 0.1.0-alpha.16 the nonce was not consumed;
+  0.1.0-beta.0 changed that), the
   TaskResult acceptance rule, checking the subject task/ctx tags
   against the block (for sealed mail, only the op tag;
   0.1.0-alpha.12), the version compatibility rule (SPEC §12), and the
@@ -236,8 +244,8 @@ matching major.
 
 ## Verification
 
-- `tests/run_tests.py` — all 93 items pass (2026-12-05, after the
-  0.1.0-alpha.16 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 98 items pass (2026-12-05, after the
+  0.1.0-beta.0 re-cut): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -330,8 +338,15 @@ matching major.
   transaction (a failure right after task finalization leaves no
   nonce, task, or index), and a re-open after a forced kill in the
   middle of migration retrying and completing the migration
-  (including the window between the rename and the placement)
-- `vectors/verify_vectors.py` — all 12 vector cases pass (the freshness
+  (including the window between the rename and the placement), a
+  policy rejection consuming only the nonce (a re-delivery is
+  silently ignored; a re-send under a new nonce gets the same
+  Error), media-type matching for acceptedOutputModes (wildcards,
+  letter case, parameters, and rejection of the shortened form), and
+  argument validation of the extension registry (rejecting a single
+  string passed on its own; a post-construction rewrite not escaping
+  use-time validation)
+- `vectors/verify_vectors.py` — all 14 vector cases pass (the freshness
   window is avoided by time injection)
 - `vectors/verify_signatures.py` — independent verification that does
   not import a2a_mail (with JCS + PyNaCl only, it verifies the
@@ -358,6 +373,59 @@ To install it as a package (`pyproject.toml`, src layout):
 venv/bin/pip install .
 ```
 
+## Changes in 0.1.0-beta.0 (2026-12-05)
+
+The block structure does not change. The version does change, so
+under the beta exact-match rule, interoperability holds only between
+the same version. Responses to the three observations from Bob's
+alpha.15 re-verification, all of them matters of the reference
+implementation's local behaviour. The five findings from the
+alpha.16 re-verification are also included, gathered into the same
+version.
+
+- **Registration validation moved to construction time**: the
+  registration type checks (true bools only, rejection of an empty
+  validity period, and so on) were described in the SPEC and
+  CHANGELOG as "rejected at load time", but in the implementation
+  they did not run until that peer's key was first used. All peers'
+  registrations are now validated when a `MailAgent` is constructed,
+  and an invalid registration is rejected at construction time with
+  a BindingError
+- **A wait cap on the ledger-initialization flock, and lock avoidance
+  for initialized ledgers**: the flock wait was unlimited. Past 30
+  seconds (the same length as the busy timeout) it now fails with a
+  clear error (a TimeoutError). A completed ledger carrying the
+  current format stamp also opens without taking the lock (a
+  completed ledger only ever appears at the ledger path in complete
+  form, so this is safe; any other state is judged inside the lock
+  as before. SPEC §9)
+- **Permissions of newly created ledger files set to 0600**: the
+  permissions of the ledger itself and of the `.lock` file were left
+  to the umask (0644 in some environments). Files the storage side
+  creates are now 0600; the permissions of existing files are not
+  changed
+- **A policy rejection consumes only the nonce**: a -32005 / -32008
+  rejection did not consume the nonce, so the same signed mail could
+  produce an Error reply any number of times (a reflective mail
+  bomb). The policy judgement was moved inside the receive
+  transaction, after the nonce claim, and only the nonce is
+  recorded. A re-delivery is silently ignored, and a re-send under a
+  new nonce gets the same Error
+- **Media types are matched as media types**: `acceptedOutputModes`
+  is matched after lower-casing and removing parameters, and `*/*`
+  and `text/*` satisfy `text/plain`. The shortened form `text` is
+  not a media type (RFC 6838) and does not satisfy it, and
+  `*/plain` is not a media range and does not satisfy it either
+- **The extension registry's arguments made strict**: passing a
+  single string decomposed it into a tuple of single characters and
+  accepted it. A string is now explicitly rejected. A rewrite after
+  construction cannot escape the use-time validation either
+- **Ordering and operation stated**: the policy judgement runs before
+  -32001 / -32004 and the historyLength -32602. That compose has no
+  API for setting `acceptedOutputModes` and `extensions`, and that
+  carrying the A2A-Extensions header in the message's extensions is
+  a local interpretation, were also written into SPEC §8.1
+
 ## Changes in 0.1.0-alpha.16 (2026-12-05)
 
 No change to the existing wire format. The two unaddressed items
@@ -366,7 +434,8 @@ kinds of Error reply to verified requests. Both are judged after
 payload verification and tag checking and before the nonce claim; a
 request that falls is not executed by the handler, records no task,
 and consumes no nonce (a re-delivery of the same mail is answered
-with the same Error).
+with the same Error). In 0.1.0-beta.0 this part changed: a rejection
+consumes only the nonce (see the 0.1.0-beta.0 section below).
 
 - **Support for acceptedOutputModes**: `configuration.
   acceptedOutputModes` had not been looked at at all. The only output
@@ -945,13 +1014,14 @@ References can be specified, and a handler can return a complete Task
 - `CHANGELOG.md` — a summary of the changes in each version (the
   normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.16, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-beta.0, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →
   beta (the wire may change only for decided matters, advancing the
   number each time; the freeze is at 1.0.0 / its rc) → rc (release
-  candidate) → 1.0.0 (interoperability stable) (SPEC §12)
+  candidate) → 1.0.0 (interoperability stable) (SPEC §12). This
+  version, 0.1.0-beta.0, is the first beta
 
 **The line on keys**: this distribution contains no operational public
 or private keys at all. The only keys in `vectors/keys.json` are
