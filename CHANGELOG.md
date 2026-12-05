@@ -6,6 +6,43 @@ differ, Section 12 wins. Dates are 2026-12-04 throughout unless
 noted — the profile was designed, implemented and reviewed in a
 single intensive day.
 
+## 0.1.0-alpha.16 (2026-12-05)
+
+No change to existing wire formats. Two request policies that
+were previously unimplemented are now enforced, adding two
+`Error` replies a receiver can send — both after full
+verification and before the nonce claim (SPEC Sections 7, 8.1
+and 8.3 are the normative record).
+
+- **acceptedOutputModes is honoured.**
+  `SendMessageConfiguration.acceptedOutputModes` was ignored.
+  A present, non-empty list that does not contain `text/plain`
+  — the only output mode this profile can produce — is now
+  answered `ContentTypeNotSupportedError` (-32005) without
+  executing the task; absent or empty lists stay unrestricted,
+  and a list containing `text/plain` is processed normally.
+  The code is -32005, not -32004 (`UnsupportedOperationError`):
+  the operation is supported; only the requested output content
+  types cannot be met, which is the mismatch -32005 names.
+- **Required extensions are enforced.** A message that does
+  not declare an extension the receiver's extension registry
+  marks required is now answered
+  `ExtensionSupportRequiredError` (-32008). The declaration
+  rides in the message's `extensions` field — the mail carrier
+  of the `A2A-Extensions` service parameter — and the
+  requirement lives in the receiver's local registry (the
+  stand-in for the agent card; empty by default, since the
+  profile defines no extensions). A declared extension the
+  agent does not support is ignored, as A2A prescribes, not
+  refused; a required extension must also be supported, which
+  the registry validates at construction.
+- In both refusals the handler does not run, nothing is
+  recorded, and the nonce is not spent, so a redelivery of the
+  same mail is answered with the same `Error`. Tests grow from
+  91 to 93; the vectors gain case 11 (-32005) and case 12
+  (-32008, with the verifier configuring the receiver's
+  registry for that case only), for 12 cases in total.
+
 ## 0.1.0-alpha.15 (2026-12-05)
 
 No wire change. Five fixes from the alpha.14 re-verification

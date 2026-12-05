@@ -1,4 +1,4 @@
-"""Replay the a2a-mail binding 0.1.0-alpha.15 test vectors against the
+"""Replay the a2a-mail binding 0.1.0-alpha.16 test vectors against the
 reference implementation and check that every outcome matches
 manifest.json.
 
@@ -9,7 +9,9 @@ vectors do not expire with the profile's 30-day freshness window.
 Case 02 is a TaskResult answering case 01: before the replay, alice's
 ledger is seeded with the outgoing record that composing case 01
 would have created, because a TaskResult is only accepted against
-such a record (SPEC Section 8.3).
+such a record (SPEC Section 8.3). Case 12 is delivered to a receiver
+whose extension registry the manifest configures with a required
+extension for that case alone (restored afterwards).
 Run:  python vectors/verify_vectors.py
 Exit code 0 = all cases match."""
 import json
@@ -110,13 +112,29 @@ def main():
         cid, exp = case["id"], case["expected"]
         subject, body = parse_eml(os.path.join(HERE, case["file"]))
         agent = agents[case["deliver_to"]]
+        # A case may configure the receiving agent's extension
+        # registry (case 12, 0.1.0-alpha.16): the registry is the
+        # local stand-in for the agent card. It is restored to the
+        # default (empty) after the case, whatever happens.
+        saved_registry = None
+        if "receiver_required_extensions" in case:
+            saved_registry = (agent.supported_extensions,
+                              agent.required_extensions)
+            agent.supported_extensions = tuple(
+                case.get("receiver_supported_extensions", []))
+            agent.required_extensions = tuple(
+                case["receiver_required_extensions"])
         try:
             reply = agent.receive(subject, body, now=case_now(body, agent))
             if exp["outcome"] == "reject":
                 failures.append(cid)
                 print(f"FAIL  {cid}: expected reject, got {'reply' if reply else 'accept'}")
             elif exp["outcome"] == "reply":
-                if reply and f"#op:{exp['reply_op']}" in reply[0]:
+                ok = bool(reply) and f"#op:{exp['reply_op']}" in reply[0]
+                if ok and "reply_error_code" in exp:
+                    err = envelope.parse_body(reply[1]).get("error") or {}
+                    ok = err.get("code") == exp["reply_error_code"]
+                if ok:
                     print(f"PASS  {cid}")
                 else:
                     failures.append(cid)
@@ -133,6 +151,10 @@ def main():
             else:
                 failures.append(cid)
                 print(f"FAIL  {cid}: unexpected {type(e).__name__}: {e}")
+        finally:
+            if saved_registry is not None:
+                agent.supported_extensions, agent.required_extensions = \
+                    saved_registry
     print("\n" + ("ALL VECTORS PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     return 1 if failures else 0
 

@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.15 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.16 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.15",
+    "version": "0.1.0-alpha.16",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -28,7 +28,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.15",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.16",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". When the recipient's box key set
 carries a key id, the sealed form also carries "kid" naming it, so
@@ -76,6 +76,24 @@ A2A v1.0 semantics honoured here:
   value — not an integer, negative, a boolean, or larger than the
   int32 range of the underlying A2A field — is answered
   InvalidParamsError (-32602) by both operations alike.
+- Two request policies are checked after payload validation and
+  BEFORE the nonce claim (0.1.0-alpha.16, SPEC Section 8.1), so a
+  refusal spends no nonce, records nothing and runs no handler —
+  and because the refusal is a pure function of the verified
+  payload, a redelivery is refused identically:
+  configuration.acceptedOutputModes, when present and non-empty,
+  must name a mode this profile can produce (only "text/plain":
+  handler results are text), else the answer is
+  ContentTypeNotSupportedError (-32005) — the A2A error for
+  requested content types the agent's capabilities cannot meet,
+  NOT -32004, which is about the operation itself. And an
+  extension this agent's registry marks required (the local
+  stand-in for the agent card; both registries are empty in this
+  version) must be declared in the message's extensions — the
+  mail carrier of the A2A-Extensions service parameter — else
+  the answer is ExtensionSupportRequiredError (-32008). Declared
+  extensions the agent does not support are ignored, as A2A
+  directs.
 - Idempotency is on (sender, messageId) AND the message itself: the
   receiver records a fingerprint of the message-defining content —
   the message's messageId, taskId, role and parts (the role and the
@@ -205,9 +223,32 @@ MAX_SENT_AT_FUTURE = timedelta(days=1)  # tolerated clock skew into the future
 
 ERR_TASK_NOT_FOUND = -32001        # TaskNotFoundError (A2A section 5.4)
 ERR_UNSUPPORTED_OPERATION = -32004  # UnsupportedOperationError
+ERR_CONTENT_TYPE_NOT_SUPPORTED = -32005  # ContentTypeNotSupportedError
+ERR_EXTENSION_SUPPORT_REQUIRED = -32008  # ExtensionSupportRequiredError
 ERR_METHOD_NOT_FOUND = -32601      # MethodNotFoundError
 ERR_INVALID_PARAMS = -32602        # InvalidParamsError
 ERR_INTERNAL = -32603              # InternalError
+
+# The output modes a result of this profile can carry: a handler
+# result is text (a string, or a Task whose artifacts the handler
+# built — this profile's own results are text parts), so the one
+# mode a SendMessage's configuration.acceptedOutputModes can be
+# satisfied with is "text/plain" (SPEC Section 8.1, 0.1.0-alpha.16).
+PRODUCIBLE_OUTPUT_MODES = ("text/plain",)
+
+# The extension registries (SPEC Section 8.1, 0.1.0-alpha.16): the
+# local stand-in for the agent card's capabilities.extensions,
+# which this binding exchanges out of band like the peer keys.
+# SUPPORTED_EXTENSIONS names the extension URIs this agent
+# implements; REQUIRED_EXTENSIONS the subset a request MUST
+# declare (in the message's extensions) or be answered
+# ExtensionSupportRequiredError. Both are empty in this version:
+# the profile defines no extension, requires none, and ignores
+# declared extensions it does not support. A MailAgent may be
+# constructed with its own registries; REQUIRED must be a subset
+# of SUPPORTED.
+SUPPORTED_EXTENSIONS = ()
+REQUIRED_EXTENSIONS = ()
 
 
 MAX_SAFE_INTEGER = 2**53 - 1  # largest integer every JSON consumer
@@ -711,7 +752,8 @@ class ComposedMail(tuple):
 class MailAgent:
     def __init__(self, agent_id, sign_priv, sign_pub, box_priv, box_pub,
                  peers: dict, ledger: Ledger, handler=echo_handler,
-                 sign_kid=None, box_kid=None, box_keys=None):
+                 sign_kid=None, box_kid=None, box_keys=None,
+                 supported_extensions=None, required_extensions=None):
         self.agent_id = agent_id
         self.sign_priv, self.sign_pub = sign_priv, sign_pub
         self.box_priv, self.box_pub = box_priv, box_pub
@@ -744,6 +786,27 @@ class MailAgent:
         if box_kid is not None and box_kid in self.box_keys:
             raise BindingError(
                 "box_kid duplicates a retired key in box_keys")
+        # Extension registries (0.1.0-alpha.16): the local stand-in
+        # for the agent card's capabilities.extensions. Read at
+        # every receive, like the peer registry, so a registry edit
+        # is a local configuration change. A required extension the
+        # agent does not itself support is incoherent — the card
+        # could never be satisfied — and is refused here.
+        self.supported_extensions = tuple(
+            SUPPORTED_EXTENSIONS if supported_extensions is None
+            else supported_extensions)
+        self.required_extensions = tuple(
+            REQUIRED_EXTENSIONS if required_extensions is None
+            else required_extensions)
+        for uri in self.supported_extensions + self.required_extensions:
+            if not isinstance(uri, str) or not uri:
+                raise BindingError(
+                    f"extension URI must be a non-empty string: {uri!r}")
+        missing = [u for u in self.required_extensions
+                   if u not in self.supported_extensions]
+        if missing:
+            raise BindingError(
+                f"required extensions this agent does not support: {missing}")
 
     def _box_priv_for(self, kid):
         """The own box private key a sealed block is opened with:
@@ -1067,6 +1130,24 @@ class MailAgent:
                     self._check_tags(tags, task=task_block.get("id"),
                                      ctx=task_block.get("contextId"))
 
+        if op == "SendMessage":
+            # Request policies (0.1.0-alpha.16, SPEC Section 8.1):
+            # required extensions and acceptedOutputModes are judged
+            # HERE — after full verification and payload validation,
+            # before the nonce claim — so a refusal spends no nonce,
+            # records nothing and runs no handler, and a redelivery
+            # of the same mail is refused identically. The refusal is
+            # nevertheless an Error REPLY (the sender is verified and
+            # deserves the A2A answer), unlike the silent rejections
+            # of Section 7.
+            refusal = self._request_policy_refusal(req)
+            if refusal is not None:
+                code, name = refusal
+                return self._error_reply(code, name,
+                                         to=sender, task_id=req.message.task_id,
+                                         context_id=req.message.context_id,
+                                         in_reply_to=message_id, seal=was_sealed)
+
         # One receive is ONE ledger transaction (0.1.0-alpha.14, SPEC
         # Section 9): the nonce claim, the task commit and the
         # message-index write commit together or not at all. Any
@@ -1150,6 +1231,41 @@ class MailAgent:
                 self.ledger.set_outgoing_task(sender, mid, task_json["id"])
                 return True
         return False
+
+    def _request_policy_refusal(self, req):
+        """The request-policy checks of SPEC Section 8.1
+        (0.1.0-alpha.16), applied to a fully verified, payload-valid
+        SendMessage before the nonce claim. Returns (code, name) of
+        the Error to answer with, or None to dispatch normally.
+
+        Extensions first: an extension's semantics can govern what
+        the message means, so support is settled before the output
+        modes are judged. The agent's REQUIRED extensions (its
+        registry — the local stand-in for the agent card) must all
+        be declared in the message's extensions, the mail carrier
+        of A2A's A2A-Extensions service parameter; a missing one is
+        ExtensionSupportRequiredError (-32008), exactly A2A's rule
+        for a card-required extension the client did not declare.
+        Declared extensions the agent does not support are NOT an
+        error: A2A directs that unrecognised extensions be ignored,
+        and this profile activates none.
+
+        Output modes second: configuration.acceptedOutputModes,
+        when present and non-empty, must name at least one mode
+        this profile can produce (PRODUCIBLE_OUTPUT_MODES), else
+        ContentTypeNotSupportedError (-32005) — A2A's error for an
+        incompatibility between the requested content types and the
+        agent's capabilities. -32004 (UnsupportedOperationError) is
+        not used: the operation is supported; the requested output
+        content types are what cannot be met. An absent or empty
+        list is no restriction and is always accepted."""
+        declared = set(req.message.extensions)
+        if any(uri not in declared for uri in self.required_extensions):
+            return ERR_EXTENSION_SUPPORT_REQUIRED, "ExtensionSupportRequiredError"
+        modes = list(req.configuration.accepted_output_modes)
+        if modes and not any(mode in modes for mode in PRODUCIBLE_OUTPUT_MODES):
+            return ERR_CONTENT_TYPE_NOT_SUPPORTED, "ContentTypeNotSupportedError"
+        return None
 
     def _on_send_message(self, block, req, nonce, message_id=None, was_sealed=False):
         sender = block["from"]

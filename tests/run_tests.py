@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.15. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.16. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -2960,6 +2960,134 @@ def t_concurrent_first_open_migration_keeps_ledger():
     assert not os.path.exists(path + ".migrate-tmp")
 
 
+# ---------- 0.1.0-alpha.16: request policies (acceptedOutputModes, extensions) ----------
+
+def t_accepted_output_modes():
+    # alpha.16 (1): configuration.acceptedOutputModes is honoured.
+    # A list naming "text/plain" (the one mode this profile can
+    # produce) — alone or among others — and an absent or empty
+    # list are processed normally. A list naming ONLY modes the
+    # profile cannot produce is answered ContentTypeNotSupportedError
+    # (-32005, not -32004: the operation is supported, the requested
+    # output content types are what cannot be met), BEFORE the nonce
+    # claim: the handler does not run, no task is recorded, and a
+    # redelivery of the same mail is refused identically (a spent
+    # nonce would make it silently ignored instead).
+    calls = {"n": 0}
+
+    def counting(msg):
+        calls["n"] += 1
+        return "done"
+
+    a, b = fresh_pair(handler=counting)
+
+    def send(mid, nonce, config_marker):
+        req = {"message": {"messageId": mid, "role": "ROLE_USER",
+                           "parts": [{"text": "hi"}]}}
+        if config_marker is not None:
+            req["configuration"] = {"acceptedOutputModes": config_marker}
+        block = signed_block(a, "SendMessage", nonce=nonce, request=req)
+        return b.receive(envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block))
+
+    r = send("m-modes-ok", "n-modes-ok", ["text/plain"])
+    assert r and "#op:TaskResult" in r[0]
+    r = send("m-modes-mixed", "n-modes-mixed", ["application/json", "text/plain"])
+    assert r and "#op:TaskResult" in r[0]
+    r = send("m-modes-empty", "n-modes-empty", [])
+    assert r and "#op:TaskResult" in r[0]
+    r = send("m-modes-absent", "n-modes-absent", None)
+    assert r and "#op:TaskResult" in r[0]
+    assert calls["n"] == 4
+
+    r = send("m-modes-refused", "n-modes-refused", ["application/json"])
+    assert r and "#op:Error" in r[0]
+    assert a.receive(*r) is None
+    assert a.last_error["code"] == -32005, a.last_error
+    assert a.last_error["message"] == "ContentTypeNotSupportedError"
+    assert calls["n"] == 4  # the handler never ran for the refusal
+    assert b.ledger.find_task_by_message("alice", "m-modes-refused") is None
+    # the nonce was NOT spent: the same mail is refused again, in
+    # the same words, rather than silently ignored as a replay
+    r2 = send("m-modes-refused", "n-modes-refused", ["application/json"])
+    assert r2 and "#op:Error" in r2[0]
+    assert calls["n"] == 4
+
+
+def t_required_extension_support():
+    # alpha.16 (2): ExtensionSupportRequiredError (-32008). The
+    # agent's extension registry is the local stand-in for the
+    # agent card: an extension the registry marks required MUST be
+    # declared in the message's extensions (the mail carrier of
+    # the A2A-Extensions service parameter), else the request is
+    # answered -32008 before the nonce claim — handler not run, no
+    # task recorded, redelivery refused identically. Declared
+    # extensions the agent does not support are ignored (A2A's
+    # rule), and with the default (empty) registry nothing changes.
+    EXT = "https://example.com/extensions/echo-metadata/v1"
+    calls = {"n": 0}
+
+    def counting(msg):
+        calls["n"] += 1
+        return "done"
+
+    a, b = fresh_pair(handler=counting)
+    b.supported_extensions = (EXT,)
+    b.required_extensions = (EXT,)
+
+    def send(mid, nonce, extensions_marker):
+        msg = {"messageId": mid, "role": "ROLE_USER", "parts": [{"text": "hi"}]}
+        if extensions_marker is not None:
+            msg["extensions"] = extensions_marker
+        block = signed_block(a, "SendMessage", nonce=nonce,
+                             request={"message": msg})
+        return b.receive(envelope.build_subject("SendMessage"),
+                         envelope.build_body("x", block))
+
+    r = send("m-ext-missing", "n-ext-missing", None)
+    assert r and "#op:Error" in r[0]
+    assert a.receive(*r) is None
+    assert a.last_error["code"] == -32008, a.last_error
+    assert a.last_error["message"] == "ExtensionSupportRequiredError"
+    assert calls["n"] == 0
+    assert b.ledger.find_task_by_message("alice", "m-ext-missing") is None
+    r2 = send("m-ext-missing", "n-ext-missing", None)
+    assert r2 and "#op:Error" in r2[0]  # nonce unspent: refused again
+    assert calls["n"] == 0
+
+    r = send("m-ext-declared", "n-ext-declared", [EXT])
+    assert r and "#op:TaskResult" in r[0]
+    assert calls["n"] == 1
+
+    # the default registry is empty: a request declaring an
+    # extension the agent does not support is processed normally
+    # (the declaration is ignored), and one declaring nothing is
+    # unaffected
+    a2, b2 = fresh_pair(handler=counting)
+    block = signed_block(a2, "SendMessage", nonce="n-ext-unknown", request={
+        "message": {"messageId": "m-ext-unknown", "role": "ROLE_USER",
+                    "parts": [{"text": "hi"}],
+                    "extensions": ["https://example.com/extensions/unknown/v9"]}})
+    r = b2.receive(envelope.build_subject("SendMessage"),
+                   envelope.build_body("x", block))
+    assert r and "#op:TaskResult" in r[0]
+    block = signed_block(a2, "SendMessage", nonce="n-ext-none", request={
+        "message": {"messageId": "m-ext-none", "role": "ROLE_USER",
+                    "parts": [{"text": "hi"}]}})
+    r = b2.receive(envelope.build_subject("SendMessage"),
+                   envelope.build_body("x", block))
+    assert r and "#op:TaskResult" in r[0]
+
+    # the registry itself is validated at construction: a required
+    # extension the agent does not support can never be satisfied
+    try:
+        MailAgent("bad", a.sign_priv, a.sign_pub, a.box_priv, a.box_pub,
+                  peers={}, ledger=a.ledger, required_extensions=(EXT,))
+        raise AssertionError("required-without-supported accepted")
+    except BindingError:
+        pass
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -3052,5 +3180,7 @@ if __name__ == "__main__":
     check("revoked kid-less key set verifies nothing", t_revoked_kidless_keyset_rejected)
     check("key set registration rejects non-boolean flags and empty windows", t_keyset_registration_type_checks)
     check("concurrent first open migrates exactly once, ledger intact", t_concurrent_first_open_migration_keeps_ledger)
+    check("acceptedOutputModes honoured, -32005 when text/plain not accepted", t_accepted_output_modes)
+    check("required extension missing -> -32008, undeclared support ignored", t_required_extension_support)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

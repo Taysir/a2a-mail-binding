@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.15 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.16 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -32,7 +32,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.15 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.16 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -43,7 +43,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.15",
+  "version": "0.1.0-alpha.16",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -88,7 +88,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.15", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.16", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -198,7 +198,11 @@ matching major.
   length of IDs and raises on a violation without creating the mail),
   receive (verify → deduplicate → process → generate the reply mail;
   `historyLength` for GetTask and SendMessage (the reply's history is
-  truncated to the last N entries; an invalid value gets -32602), the
+  truncated to the last N entries; an invalid value gets -32602),
+  SendMessage's request policy (if `acceptedOutputModes` does not
+  include `text/plain`, -32005; an undeclared extension that the
+  registry requires, -32008. Both are judged before the nonce claim,
+  and neither executes nor records anything. 0.1.0-alpha.16), the
   TaskResult acceptance rule, checking the subject task/ctx tags
   against the block (for sealed mail, only the op tag;
   0.1.0-alpha.12), the version compatibility rule (SPEC §12), and the
@@ -232,8 +236,8 @@ matching major.
 
 ## Verification
 
-- `tests/run_tests.py` — all 91 items pass (2026-12-05, after the
-  0.1.0-alpha.15 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 93 items pass (2026-12-05, after the
+  0.1.0-alpha.16 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -327,7 +331,7 @@ matching major.
   nonce, task, or index), and a re-open after a forced kill in the
   middle of migration retrying and completing the migration
   (including the window between the rename and the placement)
-- `vectors/verify_vectors.py` — all 10 vector cases pass (the freshness
+- `vectors/verify_vectors.py` — all 12 vector cases pass (the freshness
   window is avoided by time injection)
 - `vectors/verify_signatures.py` — independent verification that does
   not import a2a_mail (with JCS + PyNaCl only, it verifies the
@@ -353,6 +357,47 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.16 (2026-12-05)
+
+No change to the existing wire format. The two unaddressed items
+(request policy) left by a self-audit were implemented, adding two
+kinds of Error reply to verified requests. Both are judged after
+payload verification and tag checking and before the nonce claim; a
+request that falls is not executed by the handler, records no task,
+and consumes no nonce (a re-delivery of the same mail is answered
+with the same Error).
+
+- **Support for acceptedOutputModes**: `configuration.
+  acceptedOutputModes` had not been looked at at all. The only output
+  mode this binding can produce is `text/plain`, so a request whose
+  list exists, is non-empty, and does not include `text/plain` is
+  returned with `ContentTypeNotSupportedError` (-32005) without being
+  executed. Absent or empty is accepted as unrestricted, as before,
+  and a list including `text/plain` is processed as usual. The code
+  chosen is -32005, not -32004 (UnsupportedOperationError): the
+  operation itself is supported, and what cannot be satisfied is the
+  requested output content type; in the A2A / SDK definitions, -32005
+  is also the one that means "a mismatch between the requested
+  content type and the agent's capability"
+- **An error reply for a required extension**: a request that does
+  not declare, in the message's `extensions` field (the mail
+  equivalent of the `A2A-Extensions` service parameter), an extension
+  that the receiver's extension registry (the local receptacle for
+  the agent card; `MailAgent`'s `supported_extensions` /
+  `required_extensions`, both empty by default) marks as required is
+  returned with `ExtensionSupportRequiredError` (-32008). An
+  extension that is declared but unsupported is ignored, following
+  the A2A rules, and is not an error. The required set must be a
+  subset of the supported set, which is verified at construction
+  time
+- Tests went from 91 to 93 items (acceptance/rejection by
+  acceptedOutputModes and non-consumption of the nonce, -32008 for a
+  required extension and acceptance when declared, ignoring an
+  unknown extension, construction-time verification of the
+  registry). The vectors gained case 11 (-32005) and case 12 (-32008;
+  the verifier sets up the receiver registry for that case only),
+  making 12
 
 ## Changes in 0.1.0-alpha.15 (2026-12-05)
 
@@ -900,7 +945,7 @@ References can be specified, and a handler can return a complete Task
 - `CHANGELOG.md` — a summary of the changes in each version (the
   normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.15, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.16, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

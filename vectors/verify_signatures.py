@@ -52,6 +52,8 @@ EXPECT = {
     "08-replay-of-01": "valid",
     "09-key-rotation-ok": "valid",  # verified against the kid's key set
     "10-kid-names-other-key": "invalid",  # kid names set B, signed by set A
+    "11-accepted-output-modes-refused": "valid",  # answered -32005, not crypto
+    "12-required-extension-not-declared": "valid",  # answered -32008, not crypto
 }
 
 
