@@ -1,4 +1,4 @@
-"""Behaviour tests for a2a-mail binding 0.1.0-alpha.14. Run with the venv python."""
+"""Behaviour tests for a2a-mail binding 0.1.0-alpha.15. Run with the venv python."""
 import hashlib
 import os
 import sys
@@ -2831,6 +2831,135 @@ def t_sqlite_migration_crash_retries():
     assert not os.path.exists(path2 + ".migrate-tmp")
 
 
+# ---------- 0.1.0-alpha.15: the alpha.14 re-verification findings ----------
+
+def t_revoked_kidless_keyset_rejected():
+    # Finding 1 (medium): revocation applies to the kid-less set too.
+    # SPEC Section 6 says a revoked set verifies NOTHING, but the
+    # kid-less branch of key-set selection returned the set without
+    # looking at the flag, so a legacy-shape registration
+    # {"verify", "box", "revoked": true} still verified kid-less
+    # blocks (Bob's alpha.14 re-verification, confirmed in a temp
+    # directory). The flag is now honoured on that branch as well.
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    a_sign, a_box = crypto.generate_signing_key(), crypto.generate_box_key()
+    b_sign, b_box = crypto.generate_signing_key(), crypto.generate_box_key()
+    a = MailAgent("alice", a_sign[0], a_sign[1], a_box[0], a_box[1],
+                  peers={"bob": {"verify": b_sign[1], "box": b_box[1]}},
+                  ledger=Ledger(os.path.join(tmp, "alice.db")))
+    b = MailAgent("bob", b_sign[0], b_sign[1], b_box[0], b_box[1],
+                  peers={"alice": {"verify": a_sign[1], "box": a_box[1],
+                                   "revoked": True}},
+                  ledger=Ledger(os.path.join(tmp, "bob.db")))
+    s, body = a.compose_send_message("bob", "signed by a revoked key")
+    assert "kid" not in envelope.parse_body(body)  # a kid-less block
+    expect_binding_error(b, s, body, "revoked")
+    assert b.ledger.data["tasks"].get("alice", {}) == {}
+
+
+def t_keyset_registration_type_checks():
+    # Finding 5 (low): registry flags are configuration, read once
+    # at load, and must be what they claim to be. `current` and
+    # `revoked` accept only actual booleans — a string "false" is
+    # truthy in Python and silently selected the set for sealing
+    # (Bob's alpha.14 re-verification) — and a window whose
+    # not_before is after its not_after is rejected at load with a
+    # clear reason instead of rejecting every mail as "not yet
+    # valid" at receive time.
+    from a2a_mail.binding import _peer_keysets
+    sign, box = crypto.generate_signing_key(), crypto.generate_box_key()
+    good = {"verify": sign[1], "box": box[1],
+            "revoked": False, "current": True}
+    assert len(_peer_keysets(good, "alice")) == 1
+
+    def rejected(entry, needle):
+        try:
+            _peer_keysets(entry, "alice")
+        except BindingError as e:
+            assert needle in str(e), (needle, e)
+            return
+        raise AssertionError(f"registration accepted: {entry!r}")
+
+    rejected({"verify": sign[1], "box": box[1], "current": "false"},
+             "current")
+    rejected({"keys": [{"kid": "k1", "verify": sign[1], "box": box[1],
+                        "revoked": "yes"}]}, "revoked")
+    rejected({"keys": [{"kid": "k1", "verify": sign[1], "box": box[1],
+                        "not_before": "2027-01-01T00:00:00+00:00",
+                        "not_after": "2026-01-01T00:00:00+00:00"}]},
+             "not_before")
+
+
+_FIRST_OPEN_CHILD = r'''
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from a2a_mail import Ledger
+go = sys.argv[3]
+while not os.path.exists(go):
+    time.sleep(0.005)
+led = Ledger(sys.argv[2])
+task = led.get_task("t-nest", peer="alice")
+assert task is not None and task["id"] == "t-nest"
+assert led.seen("alice", "n-nest")
+print("ok")
+'''
+
+
+def t_concurrent_first_open_migration_keeps_ledger():
+    # Finding 2 (medium): several processes opening a JSON-era ledger
+    # for the first time AT THE SAME MOMENT must not race the
+    # migration: before alpha.15 the loser of the swap renamed the
+    # winner's finished database to the backup name, leaving the
+    # ledger missing or an empty SQLite file (Bob's alpha.14
+    # re-verification: 36 of 40 two-process trials). Store setup
+    # now runs under an flock on "<path>.lock" and the state is
+    # judged only once the lock is held, so exactly one process
+    # migrates and the rest find the finished database.
+    import json as _json
+    import subprocess
+    import time as _time
+    tmp = tempfile.mkdtemp(prefix="a2a-mail-test-")
+    path = os.path.join(tmp, "ledger.json")
+    now = datetime.now(timezone.utc).isoformat()
+    task = {"id": "t-nest", "contextId": "ctx-nest",
+            "status": {"state": "TASK_STATE_COMPLETED", "timestamp": now},
+            "history": [{"messageId": "m-nest", "role": "ROLE_USER",
+                         "parts": [{"text": "hi"}]}]}
+    nested = {"format": 2,
+              "tasks": {"alice": {"t-nest": task}},
+              "task_times": {"alice": {"t-nest": now}},
+              "processed": {"alice": {"n-nest": {"note": "SendMessage",
+                                                 "at": now}}},
+              "messages": {}, "outgoing": {}}
+    with open(path, "w", encoding="utf-8") as f:
+        _json.dump(nested, f)
+    child = os.path.join(tmp, "first_open_child.py")
+    with open(child, "w") as f:
+        f.write(_FIRST_OPEN_CHILD)
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+    go = os.path.join(tmp, "go")
+    procs = [subprocess.Popen(
+                 [sys.executable, child, src, path, go],
+                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for _ in range(6)]
+    _time.sleep(2)  # let every child reach the barrier
+    with open(go, "w") as f:
+        f.write("go")
+    results = [p.communicate(timeout=180) for p in procs]
+    for out, err in results:
+        assert out.strip() == "ok", (out, err)
+    # the ledger survived the simultaneous first open, intact
+    led = Ledger(path)
+    assert led.get_task("t-nest", peer="alice")["id"] == "t-nest"
+    assert led.seen("alice", "n-nest")
+    with open(path, "rb") as f:
+        assert f.read(16) == b"SQLite format 3\x00"
+    with open(path + ".pre-sqlite.bak", encoding="utf-8") as f:
+        assert _json.load(f) == nested
+    assert not os.path.exists(path + ".pre-sqlite.bak.1")
+    assert not os.path.exists(path + ".migrate-tmp")
+
+
 if __name__ == "__main__":
     check("roundtrip SendMessage->TaskResult", t_roundtrip)
     check("tampered body rejected by signature", t_tamper_rejected)
@@ -2920,5 +3049,8 @@ if __name__ == "__main__":
     check("sealed kid selects the recipient's box key", t_sealed_kid_selects_box_key)
     check("one receive is one transaction: late failure rolls back everything", t_receive_single_transaction_rolls_back)
     check("interrupted JSON->SQLite migration is redone on next open", t_sqlite_migration_crash_retries)
+    check("revoked kid-less key set verifies nothing", t_revoked_kidless_keyset_rejected)
+    check("key set registration rejects non-boolean flags and empty windows", t_keyset_registration_type_checks)
+    check("concurrent first open migrates exactly once, ledger intact", t_concurrent_first_open_migration_keeps_ledger)
     print("\n" + ("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {failures}"))
     sys.exit(1 if failures else 0)

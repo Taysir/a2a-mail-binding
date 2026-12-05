@@ -1,4 +1,4 @@
-# a2a-mail binding 0.1.0-alpha.14 — A complete local implementation of an A2A mail binding
+# a2a-mail binding 0.1.0-alpha.15 — A complete local implementation of an A2A mail binding
 
 
 > Note on this public edition: it is a reconstructed history.
@@ -32,7 +32,7 @@ Design premises (settled in the design discussions of 2026-12-01 to
 
 ## Wire format
 
-Subject: `#a2a:v0.1.0-alpha.14 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
+Subject: `#a2a:v0.1.0-alpha.15 #op:<Op> #task:<taskId|-> #ctx:<contextId|->`
 Body: a human-readable summary plus a JSON block between
 `---A2A-JSON---` and `---END A2A---`. The block is placed in the
 text/plain part (in multipart mail, the first non-attachment text/plain
@@ -43,7 +43,7 @@ the whole block without `sig`):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.14",
+  "version": "0.1.0-alpha.15",
   "op": "SendMessage | GetTask | TaskResult | Error",
   "from": "<agent-id>",
   "to": "<agent-id>",
@@ -88,7 +88,7 @@ is TaskNotCancelableError). `sentAt` is covered by the signature, and
 the receiver verifies a 30-day freshness window.
 Sealed form: the whole block is sealed with the recipient's X25519
 public key and only
-`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.14", "sealed": "<base64>"}`
+`{"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.15", "sealed": "<base64>"}`
 is carried. The subject op is `Sealed`.
 When sealed, the human-readable summary contains no plaintext such as
 the task body (it sits outside the seal). A request received sealed is
@@ -178,7 +178,16 @@ matching major.
   terminal state; a non-terminal task is never pruned by elapsed
   time). The history stored per task is capped at the most recent 200
   entries. Committed content survives even a power loss, through
-  WAL + `synchronous=FULL` transactions
+  WAL + `synchronous=FULL` transactions. Ledger initialization
+  (including migration from JSON) happens inside an flock on
+  `<ledger path>.lock`, so even if several processes open it for the
+  first time at once, the migration runs exactly once
+  (0.1.0-alpha.15). A handler runs inside receive's write
+  transaction, so keep it short: while a long handler runs, other
+  processes' receives and ledger opens are made to wait, and past
+  the busy timeout (30 seconds) the result is `database is locked`.
+  In that case the mail is not consumed, so recovery is by
+  re-delivery (SPEC §9)
 - `binding.py` — `MailAgent`. Canonicalization for signatures and
   sealing is JCS (RFC 8785, the `jcs` package on PyPI). compose
   (generating SendMessage / GetTask mail, with optional In-Reply-To /
@@ -223,8 +232,8 @@ matching major.
 
 ## Verification
 
-- `tests/run_tests.py` — all 88 items pass (2026-12-04, after the
-  0.1.0-alpha.14 fixes): round trip, rejection of a tampered signature,
+- `tests/run_tests.py` — all 91 items pass (2026-12-05, after the
+  0.1.0-alpha.15 fixes): round trip, rejection of a tampered signature,
   rejection of an unknown signer, rejection of the v0.3 dialect,
   rejection of a missing messageId, prevention of double execution on
   replay, sealed round trip (including no plaintext leaking into the
@@ -344,6 +353,45 @@ To install it as a package (`pyproject.toml`, src layout):
 ```bash
 venv/bin/pip install .
 ```
+
+## Changes in 0.1.0-alpha.15 (2026-12-05)
+
+No wire change. Responses to findings 1–5 from Bob's alpha.14
+re-verification.
+
+- **Finding 1 (medium): revocation now takes effect for a key set
+  without a kid too**: the no-kid branch of key-set selection did not
+  look at `revoked`, so with a registration in the old form
+  `{"verify", "box", "revoked": true}` a signed mail without a kid
+  was still accepted (against SPEC §6, "a revoked set verifies
+  nothing"). The no-kid branch now rejects revoked sets too
+- **Finding 2 (medium): concurrent first opens of the migration
+  fixed**: when several processes opened for the first time at once,
+  a race in the placement left the completed ledger evacuated to the
+  backup name, and a missing ledger or an empty SQLite behind (in
+  Bob's experiment, 36 of 40 runs). The whole of ledger
+  initialization is now wrapped in an flock on `<ledger path>.lock`,
+  and the state is re-judged inside the lock. If the ledger already
+  exists once the lock is held, no migration is done
+- **Finding 3 (low): the handler's premise stated**: a handler runs
+  inside receive's write transaction. SPEC §9 and this README now
+  state that a handler should be kept short, that a long one makes
+  other processes hit the busy timeout (30 seconds) with
+  `database is locked`, and that in that case the mail is not
+  consumed and recovery is by re-delivery (no implementation change)
+- **Finding 4 (low): SPEC §10 aligned with the implementation**: a
+  seal without a kid is opened with the recipient's current sealing
+  key (the primary key), which is the implementation's behaviour;
+  the SPEC's description ("opened with the key without a kid") was
+  corrected to match the implementation
+- **Finding 5 (low): type checking of registrations**: `current` and
+  `revoked` accept only a true bool, and a string such as `"false"`
+  is rejected at load time. A registration whose not_before is later
+  than its not_after is also rejected at load time, with a clear
+  reason
+- **Supplement**: a sentence was added to SPEC §6. not_after is no
+  defence against a key leak (because `sentAt` is chosen by the
+  sender). On a leak, use `revoked`
 
 ## Changes in 0.1.0-alpha.14 (2026-12-04)
 
@@ -852,7 +900,7 @@ References can be specified, and a handler can return a complete Task
 - `CHANGELOG.md` — a summary of the changes in each version (the
   normative record is SPEC §12)
 - `pyproject.toml` — an installable package definition (name
-  `a2a-mail-binding`, version 0.1.0-alpha.14, dependencies pinned as in
+  `a2a-mail-binding`, version 0.1.0-alpha.15, dependencies pinned as in
   `requirements.txt`). The version number is always identical to the
   wire version (the binding field / subject tag). The stage names
   follow the reality: alpha (the specification may still change) →

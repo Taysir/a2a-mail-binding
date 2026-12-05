@@ -1,4 +1,4 @@
-"""a2a-mail binding 0.1.0-alpha.14 — a mail binding profile for A2A (unofficial).
+"""a2a-mail binding 0.1.0-alpha.15 — a mail binding profile for A2A (unofficial).
 
 One operation per email. The body carries a signed JSON block whose payloads
 are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
@@ -6,7 +6,7 @@ are canonical A2A v1.0 objects, validated by the official a2a-sdk types.
 Block schema:
   {
     "binding": "<profile identifier, see BINDING_URI>",
-    "version": "0.1.0-alpha.14",
+    "version": "0.1.0-alpha.15",
     "op": "SendMessage" | "GetTask" | "TaskResult" | "Error",
     "from": "<agent-id>",
     "to": "<agent-id>",             // recipient; covered by the signature,
@@ -28,7 +28,7 @@ Block schema:
     "sig": "<base64 Ed25519 over the JCS (RFC 8785) canonical form of
             the block without 'sig'>"
   }
-Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.14",
+Sealed form: {"binding": "<profile identifier>", "version": "0.1.0-alpha.15",
 "sealed": "<base64 X25519 sealed box of the whole signed block>"} and
 the subject op tag becomes "Sealed". When the recipient's box key set
 carries a key id, the sealed form also carries "kid" naming it, so
@@ -525,14 +525,33 @@ def _normalize_keyset(entry, peer_id: str, where: str) -> dict:
     kid = entry.get("kid")
     if kid is not None:
         _validate_id(kid, f"key id for peer {peer_id!r}")
+    # The flags are configuration, read once at load: they must be
+    # actual booleans. A truthy string like "false" silently
+    # meaning True is exactly the failure this check exists for
+    # (0.1.0-alpha.15).
+    flags = {}
+    for field in ("revoked", "current"):
+        value = entry.get(field, False)
+        if not isinstance(value, bool):
+            raise BindingError(
+                f"key set {field} for peer {peer_id!r} ({where}) must "
+                f"be true or false, not {value!r}")
+        flags[field] = value
+    not_before = _parse_key_time(entry.get("not_before"), "not_before")
+    not_after = _parse_key_time(entry.get("not_after"), "not_after")
+    if not_before is not None and not_after is not None \
+            and not_before > not_after:
+        raise BindingError(
+            f"key set for peer {peer_id!r} ({where}) has not_before "
+            "after not_after: the validity window is empty")
     return {
         "kid": kid,
         "verify": verify,
         "box": box,
-        "not_before": _parse_key_time(entry.get("not_before"), "not_before"),
-        "not_after": _parse_key_time(entry.get("not_after"), "not_after"),
-        "revoked": bool(entry.get("revoked", False)),
-        "current": bool(entry.get("current", False)),
+        "not_before": not_before,
+        "not_after": not_after,
+        "revoked": flags["revoked"],
+        "current": flags["current"],
     }
 
 
@@ -585,6 +604,10 @@ def _select_verify_keyset(sets, kid, peer_id: str) -> dict:
         raise BindingError(f"unknown key id {kid!r} for peer {peer_id!r}")
     for s in sets:
         if s["kid"] is None:
+            if s["revoked"]:
+                raise BindingError(
+                    f"the kid-less signing key set of peer {peer_id!r} "
+                    "is revoked")
             return s
     raise BindingError(
         f"block carries no key id, but every key set of peer "

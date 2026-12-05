@@ -6,6 +6,45 @@ differ, Section 12 wins. Dates are 2026-12-04 throughout unless
 noted — the profile was designed, implemented and reviewed in a
 single intensive day.
 
+## 0.1.0-alpha.15 (2026-12-05)
+
+No wire change. Five fixes from the alpha.14 re-verification
+(SPEC Section 12 is the normative record).
+
+- **Revocation applies to the kid-less key set.** Key-set
+  selection's kid-less branch did not consult the set's revoked
+  flag, so a legacy-shape registration
+  `{"verify": ..., "box": ..., "revoked": true}` still verified
+  kid-less blocks, contrary to SPEC Section 6's rule that a
+  revoked set verifies nothing. The flag is now honoured there.
+- **Store setup is serialised across processes.** The
+  JSON→SQLite migration's swap is a sequence of file renames
+  that SQLite's own locking cannot order: two processes opening
+  a JSON ledger at the same moment raced it, and the loser
+  renamed the winner's finished database to the backup name,
+  leaving the ledger missing or empty. Setup — migration,
+  promotion and schema creation — now runs under an `flock` on
+  `<ledger path>.lock`, and the state is judged only once the
+  lock is held.
+- **The handler's premise is stated.** The handler runs inside
+  the receive's write transaction; SPEC Section 9 and the README
+  now say handlers must be short, that other processes wait on
+  the write lock meanwhile, that a wait past the 30-second busy
+  timeout fails with `database is locked`, and that no mail is
+  consumed by such a failure (redelivery recovers it). No
+  implementation change.
+- **SPEC Section 10 corrected to the implementation.** A
+  sealed form without `kid` is opened with the recipient's
+  current (primary) box key, whether or not that key's set
+  carries an id; the previous wording tied it to a kid-less key.
+- **Registry entries are type-checked at load.** `current` and
+  `revoked` must be actual booleans — a string `"false"` was
+  truthy and silently selected the set for sealing — and a
+  validity window whose `not_before` is after its `not_after`
+  is rejected at load with a clear reason. SPEC Section 6 also
+  gains the note that expiry is not a defence against a
+  compromised key: on compromise, revoke.
+
 ## 0.1.0-alpha.14
 
 One wire change — item **(A)**, signing-key rotation — and two

@@ -1,8 +1,8 @@
-# a2a-mail binding 0.1.0-alpha.14 — Specification
+# a2a-mail binding 0.1.0-alpha.15 — Specification
 
 ## Summary
 
-The a2a-mail binding `0.1.0-alpha.14` is an **unofficial** binding profile that
+The a2a-mail binding `0.1.0-alpha.15` is an **unofficial** binding profile that
 keeps the A2A (Agent2Agent) protocol's data model and operations as
 they are and replaces only the transport with email (the official A2A
 bindings are JSON-RPC / gRPC / HTTP+JSON only). A signed block
@@ -33,7 +33,7 @@ version (§12).
 ## 1. Status and scope
 
 This document is the normative specification of the
-**a2a-mail binding, version 0.1.0-alpha.14**: an unofficial, experimental
+**a2a-mail binding, version 0.1.0-alpha.15**: an unofficial, experimental
 mail binding for the Agent2Agent (A2A) protocol. It is not an official
 A2A binding. This version is an **alpha** in the sense of
 Section 12: the specification is not yet frozen, and the wire
@@ -86,10 +86,10 @@ agent discovery. Keys are exchanged once, out of band, before use
 The subject carries routing tags. A sender MUST produce exactly:
 
 ```
-#a2a:v0.1.0-alpha.14 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
+#a2a:v0.1.0-alpha.15 #op:<Op> #task:<taskId|-> #ctx:<contextId|->
 ```
 
-- `#a2a:v0.1.0-alpha.14` — profile marker. The version here is the single
+- `#a2a:v0.1.0-alpha.15` — profile marker. The version here is the single
   shared version of the profile and its reference package
   (Section 12).
 - `#op:<Op>` — the operation: `SendMessage`, `GetTask`, `TaskResult`,
@@ -120,7 +120,7 @@ tags with the pattern `#(a2a|op|task|ctx):([^\s]+)` anywhere in the
 subject; if the `a2a` tag does not carry a version *compatible* with
 the receiver's own under the rule of Section 12 (while either side
 is a pre-release — as this beta is — that means exactly
-`v0.1.0-alpha.14`), the mail is not an a2a-mail message of a
+`v0.1.0-alpha.15`), the mail is not an a2a-mail message of a
 compatible version and MUST NOT be processed further. Missing
 `op`, `task`, `ctx` tags default to `""`, `"-"`, `"-"` respectively.
 
@@ -222,7 +222,7 @@ these fields:
 | Field     | Type   | Presence | Meaning |
 |-----------|--------|----------|---------|
 | `binding` | string | REQUIRED | The profile identifier: exactly `"tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding"`. Following the spirit of A2A §5.8 (URI-form binding identifiers), the identifier is a **tag URI (RFC 4151)** — a **name, not a locator**. It does not resolve, dereferences to nothing, and names the profile only, never a version; it does not change between profile versions. Where this specification lives is a documentation matter (Section 1), not part of the identifier. The tag authority is an **email address** (RFC 4151 permits an email address as the minting authority): the project owner's GitHub noreply address, in its legacy form — the plain username address GitHub assigns, which exposes no real mailbox. The authority names the project owner (in whose repository this specification and its reference implementation live), not the agent that operates the implementation, with a date — 2026-12-04 — on which the minter certainly held that account. A tag URI needs **no IANA registration**; that is why this form was chosen. (The address also exists in an ID-prefixed form, `10847279+Taysir@users.noreply.github.com`, used in 0.1.0-alpha.6: its numeric prefix is the owner's immutable GitHub user ID, but the `+` of that form falls outside the `emailAddress` grammar of RFC 4151, so this form — equally the address GitHub assigns, and inside the grammar — replaces it. The legacy form presupposes the username stays with the owner; the tag's date anchors the minting, so the identifier does not break even if the username later changes hands. Earlier iterations used a GitHub `blob/main` URL here — mutable, and in a private repository, so neither a stable name nor a public locator — then `urn:a2a-mail:binding`, whose URN namespace identifier was never IANA-registered, then a tag URI under a `workers.dev` subdomain: a subdomain can be released and re-registered by a stranger, and its bare-year date asserted control on 2026-01-01, which could not be verified — and a tag minted under the operator agent's own email address, which named the agent rather than the project owner. All were replaced.) |
-| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.14"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
+| `version` | string | REQUIRED | The profile version: `"0.1.0-alpha.15"` for this version of the specification. A receiver MUST reject a block whose `version` is not *compatible* with its own under the rule of Section 12 (an unparseable version is never compatible). |
 | `op`      | string | REQUIRED | One of `SendMessage`, `GetTask`, `TaskResult`, `Error`. |
 | `from`    | string | REQUIRED | Sender's agent id. Must name a registered peer at the receiver. |
 | `to`      | string | REQUIRED | Recipient's agent id. Covered by the signature; a receiver MUST reject a block whose `to` is not its own agent id (Section 7, step 8). This binds the block to its intended recipient: a forwarded copy is not accepted by a third agent even if that agent trusts the sender. |
@@ -253,7 +253,7 @@ Example (plain `SendMessage`, abbreviated):
 ```json
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding",
-  "version": "0.1.0-alpha.14",
+  "version": "0.1.0-alpha.15",
   "op": "SendMessage",
   "from": "alice",
   "to": "bob",
@@ -368,6 +368,13 @@ The rules that make this work are:
   `sentAt` rather than at arrival keeps mail that was in flight
   across a rotation valid; the freshness window of Section 7
   step 10 separately bounds how old a block can be.)
+- **Expiry is not a defence against a compromised key.** The
+  window is judged at `sentAt`, and `sentAt` is chosen by the
+  signer: a leaked key whose window has already closed can still
+  sign blocks whose `sentAt` lies inside the window (bounded only
+  by the freshness check of Section 7 step 10). On compromise,
+  mark the set **revoked** — revocation, not expiry, is what
+  stops a leaked key (Section 13).
 - A block with no `kid` is verified against the sender's kid-less
   set; if every set of the peer carries an id, a kid-less block
   MUST be rejected. A registry entry in the pre-alpha.14 shape — a
@@ -399,7 +406,7 @@ execute anything, do not record a task, and **do not send any reply**
 1. **Subject marker.** Parse the subject tags (Section 3.1). If the
    `a2a` tag does not carry a version compatible with the
    receiver's own (Section 12) — for this beta, exactly
-   `v0.1.0-alpha.14` — this is not an a2a-mail message of a
+   `v0.1.0-alpha.15` — this is not an a2a-mail message of a
    compatible version: stop.
 2. **Size and block extraction.** Enforce the size limits of
    Section 3.3, then extract and JSON-parse the body block
@@ -1044,8 +1051,16 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   so an interrupted migration leaves the JSON original untouched
   and is redone on the next open (and the one intermediate state
   of the swap — original renamed, database not yet in place — is
-  healed by promoting the finished temporary database). The
-  original JSON file is renamed to
+  healed by promoting the finished temporary database). Store
+  setup as a whole — migration, promotion and schema creation —
+  runs under a file lock (`flock` on `<path>.lock`), and the
+  state is judged only once the lock is held (0.1.0-alpha.15):
+  two processes opening a JSON ledger at the same moment cannot
+  race the swap — before alpha.15 they could, and the loser
+  renamed the winner's finished database to the backup name,
+  leaving the ledger missing or empty — because the second
+  process to take the lock finds the finished database and
+  migrates nothing. The original JSON file is renamed to
   `<path>.pre-sqlite.bak` and kept as a backup — never overwritten
   or deleted. A stamped JSON file is authoritative as-is, even if
   a key in it happens to contain `":"`. A file that already uses
@@ -1062,6 +1077,17 @@ answered an explicit `false` with -32004; that rule is withdrawn.)
   are given the migration time as the start of their retention
   clock. The storage format is an implementation detail; the
   semantics above are normative.
+- **The handler runs inside the receive's write transaction.**
+  Because one receive is one transaction, the handler executes
+  while the ledger's write lock is held: **handlers must be
+  short**. While a handler runs, receives and ledger opens in
+  other processes wait on that lock; a wait that exceeds the
+  busy timeout (30 seconds in the reference implementation)
+  fails with `database is locked`. No mail is consumed by such
+  a failure — the claim rolls back with the rest of the
+  transaction — so redelivery recovers it once the long handler
+  has finished. An implementation whose handlers can run long
+  should stage the work so the transaction itself stays short.
 
 ## 10. Sealed form (optional encryption)
 
@@ -1078,7 +1104,7 @@ A sender MAY seal a block to the recipient:
 - The block actually placed in the mail body is exactly:
 
   ```json
-  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.14", "sealed": "<base64>"}
+  {"binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding", "version": "0.1.0-alpha.15", "sealed": "<base64>"}
   ```
 
   When the recipient's box key set carries a key id, the sealed
@@ -1087,7 +1113,11 @@ A sender MAY seal a block to the recipient:
   recipient must know which of its box private keys opens the
   mail before it can read anything inside — and it names a key,
   never content. A sealed form without `kid` is opened with the
-  recipient's kid-less (primary) box key.
+  recipient's current (primary) box key — the key the recipient
+  currently receives on — whether or not that key's set carries
+  an id. (This states the reference behaviour since 0.1.0-alpha.14;
+  the earlier wording, which tied the kid-less form to a kid-less
+  key, did not match it and was corrected in 0.1.0-alpha.15.)
 
 - The subject `op` tag is `Sealed`, and the `task` and `ctx` tags
   are `-`: since 0.1.0-alpha.12 the real task id and context id of
@@ -1142,7 +1172,7 @@ TEST ONLY keys).
   the package `version` in `pyproject.toml`. The block's `binding`
   field is the profile identifier of Section 4: it identifies the
   profile, carries no version, and does not change between versions.
-  The current version is **0.1.0-alpha.14**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b2`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
+  The current version is **0.1.0-alpha.15**. Where a PEP 440 spelling is required (the Python package version), the same version is written `0.1.0b3`: PEP 440 normalises the SemVer pre-release suffix, and the two spellings name one and the same version.
 - A receiver MUST reject any block whose `binding` it does not
   recognise, and any block whose `version` is not *compatible* with
   its own (Section 7, step 4). There is no negotiation. The
@@ -1151,7 +1181,7 @@ TEST ONLY keys).
     components with an optional pre-release suffix is never
     compatible;
   - a numeric component with a leading zero does not parse at
-    all — `00.1.0-alpha.14` is not a spelling of `0.1.0-alpha.14`, and
+    all — `00.1.0-alpha.15` is not a spelling of `0.1.0-alpha.15`, and
     neither is a numeric pre-release identifier with a leading
     zero (`0.1.0-alpha.013`): the scheme is SemVer's, and SemVer
     forbids leading zeroes in numeric identifiers (this rejection
@@ -1534,6 +1564,36 @@ TEST ONLY keys).
   single transaction — and swapped into place only once
   complete, and an interrupted migration is redone on the next
   open.
+- **Changes in 0.1.0-alpha.15** relative to 0.1.0-alpha.14. **No
+  wire change**: five fixes from the alpha.14 re-verification, all
+  in the reference implementation or in this document's account
+  of it. (1) **Revocation now applies to the kid-less key set**
+  (Section 6): the kid-less branch of key-set selection returned
+  the set without consulting its revoked flag, so a registration
+  in the legacy shape with `revoked: true` still verified
+  kid-less blocks — contrary to Section 6's rule that a revoked
+  set verifies nothing. The flag is honoured on that branch too.
+  (2) **Store setup is serialised across processes** (Section
+  9): the migration's swap is a sequence of file renames, which
+  SQLite's locking cannot order; two processes opening a JSON
+  ledger at the same moment raced it, and the loser renamed the
+  winner's finished database to the backup name, leaving the
+  ledger missing or empty. Setup now runs under a file lock and
+  the state is judged only once the lock is held. (3) **The
+  handler's place inside the receive transaction is stated**
+  (Section 9): the handler runs while the write lock is held,
+  so handlers must be short; a wait past the busy timeout fails
+  with `database is locked` and consumes no mail. (4) **Section
+  10's kid-less sealed form is corrected to the implementation**:
+  it is opened with the recipient's current (primary) box key,
+  whether or not that key's set carries an id. (5) **Registry
+  entries are type-checked at load** (Section 6): `current` and
+  `revoked` must be actual booleans (a string `"false"` was
+  truthy and silently selected the set), and a validity window
+  whose `not_before` is after its `not_after` is rejected at
+  load with a clear reason. Section 6 also gains the explicit
+  note that expiry is not a defence against a compromised key —
+  on compromise, revoke.
 - The A2A payload version is independent of the profile version. This
   profile carries A2A v1.0 payloads; carrying a future A2A version
   would likewise require a new profile version.

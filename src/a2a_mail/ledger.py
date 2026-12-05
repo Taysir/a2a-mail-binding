@@ -90,7 +90,15 @@ Robustness properties:
   by promoting the completed temporary database. (Before alpha.14
   the database was created at the ledger path itself, so a crash
   between creating it and importing left an empty database that
-  the next open mistook for the migrated store.)
+  the next open mistook for the migrated store.) Store setup as
+  a whole — migration, promotion and schema creation — runs
+  under an flock on "<path>.lock" (0.1.0-alpha.15), and the state
+  is judged only once the lock is held: two processes opening a
+  JSON ledger at the same moment no longer race the swap (the
+  loser renamed the winner's finished database to the backup
+  name, leaving the ledger missing or empty), because the
+  second process to take the lock finds the finished database
+  and migrates nothing.
 - The `data` attribute is a read-only SNAPSHOT of the whole store
   in the legacy nested-dict shape ({"tasks": {peer: {id: task}},
   "task_times": ..., "processed": ..., "messages": ...,
@@ -99,6 +107,7 @@ Robustness properties:
   write back; the Ledger methods are the only write path.
 """
 import copy
+import fcntl
 import json
 import os
 import sqlite3
@@ -240,6 +249,31 @@ class Ledger:
         return conn
 
     def _ensure_store(self):
+        """Store setup, serialised across processes by an flock on
+        "<path>.lock": the one-time migration (and the promotion
+        that heals its swap) is a sequence of file renames, which
+        SQLite's own locking cannot order against another process
+        doing the same thing. The whole setup — migration and
+        schema creation alike — therefore runs under the file
+        lock, and the state is judged only once the lock is held:
+        a process that waited on the lock finds the finished
+        database and migrates nothing (0.1.0-alpha.15). Before
+        alpha.15 two processes opening a JSON ledger at the same
+        moment raced: the loser of the swap renamed the winner's
+        finished database to the backup name, leaving the ledger
+        missing or empty."""
+        lock_fd = os.open(self.path + ".lock",
+                          os.O_CREAT | os.O_RDWR, 0o666)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            try:
+                self._ensure_store_locked()
+            finally:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+    def _ensure_store_locked(self):
         tmp_path = self.path + _MIGRATE_TMP_SUFFIX
         if not os.path.exists(self.path) and os.path.exists(tmp_path):
             # A migration was interrupted after the JSON original

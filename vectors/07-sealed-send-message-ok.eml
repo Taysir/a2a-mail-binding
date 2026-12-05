@@ -1,6 +1,6 @@
 From: alice@example.com
 To: bob@example.com
-Subject: #a2a:v0.1.0-alpha.14 #op:Sealed #task:- #ctx:-
+Subject: #a2a:v0.1.0-alpha.15 #op:Sealed #task:- #ctx:-
 Message-ID: <vector-07@a2a-mail.invalid>
 Content-Type: text/plain; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
@@ -14,17 +14,17 @@ hown here]
 {
   "binding": "tag:Taysir@users.noreply.github.com,2026-12-04:a2a-mail-binding=
 ",
-  "version": "0.1.0-alpha.14",
-  "sealed": "DR2CthQw3QtWh66arLM0UZiTVg9P3e8S3g37qdZj8F+x1s7Ddf0Ow23pyBdckyM/=
+  "version": "0.1.0-alpha.15",
+  "sealed": "DR2CthQw3QtWh66arLM0UZiTVg9P3e8S3g37qdZj8F+pkEixRwE0xAySUmidPHvz=
 jWPjh/Qgb3Pjih5jXdMWOPX/N5NlaorelD0mtInBYxCGwCIj4qKd1fWWU2BbaoQlwuqh9EtC6Q62g=
 aRe+FFqRmZ5Tr3ptIquoIF6Jm6gSz76v7L4oXGCiJmaarYX82OZGGm96Fxu7rHTTDjE49TB5SUhKB=
 NAxhmBIsiHyvsNGhMuwnIPpeiL0S9g2P8aCQDDTaYJ+hnYilKe1sURWHnPtcYmAy0nuUBJekiKs2W=
 KzY1tap1+GPDx7GugUa1lUb5Qp0OpdH2+yHWfbx0NAY4vrdoGkLCpUR/zl7AGvduirS1r4L34lcq9=
 T/HvxnIBslaRnFg86Z3dYWXNjcN8Uunze1TnWZgjFZgrNkkC5BI5SAPMi2yGZKi7+SLMwnou7QGB6=
 0oFesy6Id93FHix7bq6Ny4cTr7LbSHKcJbtno8Snk4OdgKkKsmgCTHFzFyrBVjAZAa+OTzmQM7rzA=
-CIZmG2kkK9HseI9CEI58tkxd4WdgGhnCeZLZd0UvfivABa1cI9zRxNTVBUq5KZAdiQ0bZ4aA4fPga=
-MLFYwb6xLK3Rr/rLpKPTjhdTjBtVhjDgdD68o2XZilC9M5oCb3W2eo/pSBO3VzCykt8/XNHhqrgBT=
-jx38HEEZbGiytqjmqoR+Zl0jFLQIhsLLsx9h/sFD/1Ctiktnpusvf+7uVaEcKE6kRAUycg9atwPGN=
-9imeg+vz4aKSKNz"
+CIZmG2kkK9HseI9CEI58tkxd4WdgGhnCeZLZd0UvfivABa1cI9zRxNTVBUq5KZAdiQ0bZ4aA4fPnX=
+INFMlMYFSHxlKgYrFP9TFrOvPB9dg3WcLEY8q3RJkkzNkyqe45m25o/0xeoKjxQ+alPDmEHV/sH0p=
+lj+YNU0vQyuwrbS2grBpZ1cKBoF4tL2KpB9X/sFD/1Ctiktnpusvf+7uVaEcKE6kRAUycg9atwPGN=
+9imeg+vz4aKSaNz"
 }
 ---END A2A---
